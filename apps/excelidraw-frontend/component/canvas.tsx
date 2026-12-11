@@ -1025,6 +1025,7 @@ export function Canvas({
                             <button
                                 onClick={() => setShowQuickTips(false)}
                                 className="text-gray-500 hover:text-gray-700 transition-colors"
+                                aria-label="Close quick tips"
                             >
                                 <X size={14} />
                             </button>

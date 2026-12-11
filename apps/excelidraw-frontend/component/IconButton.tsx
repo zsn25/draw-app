@@ -20,6 +20,8 @@ export function IconButton({
                         : 'bg-white border-gray-200 text-gray-600 hover:bg-gray-50 hover:border-gray-300 hover:text-gray-900'
                 }`}
                 onClick={onClick}
+                aria-label={label}
+                aria-pressed={activated}
             >
                 {icon}
             </button>

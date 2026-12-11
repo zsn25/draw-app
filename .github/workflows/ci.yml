@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "26"]
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/drawsync
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+
+      - name: Start PostgreSQL (docker-compose.yml)
+        run: docker compose up -d --wait
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Create the database tables
+        working-directory: packages/db
+        run: |
+          pnpm exec prisma migrate deploy
+          pnpm exec prisma generate
+
+      - name: Type-check the backends
+        run: |
+          pnpm exec tsc --noEmit -p packages/backend-common
+          pnpm exec tsc --noEmit -p apps/http-backend
+          pnpm exec tsc --noEmit -p apps/ws-backend
+
+      - name: Build
+        run: pnpm --filter http-backend --filter ws-backend --filter excelidraw-frontend build
+
+      - name: Generate a JWT secret for this run
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Install the Playwright browser
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run the API and browser tests
+        run: pnpm test
+
+      - name: Upload the test report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-node-${{ matrix.node }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
