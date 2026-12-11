@@ -1,6 +1,5 @@
 import {WebSocketServer, WebSocket} from "ws";
-import jwt, { decode, JwtPayload }  from "jsonwebtoken";
-import {JWT_SECRET} from "@repo/backend-common/config"
+import { verifyToken } from "@repo/backend-common/auth"
 import {prismaClient} from "@repo/db/client"
 const wss  = new WebSocketServer({port:8081, host: '0.0.0.0'});
 
@@ -26,64 +25,64 @@ const users : user[] = [];
 // Track pending shape updates to prevent spam during dragging
 const pendingShapeUpdates = new Map<string, NodeJS.Timeout>();
 
-function checkUser (token:string):string| null{
-    try {
-        const decoded = jwt.verify(token,JWT_SECRET);
-    if(typeof decoded == "string"){
-        return null;
-    }
-    if(!decoded || !(decoded as JwtPayload).userId){
-        return null;
-    }
-        return decoded.userId;
-    } catch (e) {
-        console.error("JWT verification failed:", e);
-        return null
-    }
+// Message types that change a room's board; the sender must have joined that room
+const ROOM_WRITE_TYPES = new Set(["chat", "draw", "edit_shape", "erase", "user_activity"]);
+
+async function roomExists(roomId: unknown): Promise<boolean> {
+    const id = Number(roomId);
+    if (!Number.isInteger(id) || id <= 0) return false;
+    const room = await prismaClient.room.findUnique({ where: { id }, select: { id: true } });
+    return room !== null;
 }
 
 wss.on("connection",function connection(ws,request){
     console.log("New WebSocket connection attempt");
-    
-    const url = request.url;
-    if(!url){
-        console.log("No URL provided, closing connection");
-        ws.close();
-        return ;
-    }
-    
-    const queryParams = new URLSearchParams(url.split('?')[1]);
-    const token = queryParams.get('token')||"";
-    console.log("Token received:", token ? "Present" : "Missing");
-    
-    const userId = checkUser(token);
-    if(!userId){
-        console.log("Invalid token, closing connection");
-        ws.close();
-        return null
-    }
-    
-    console.log("User authenticated:", userId);
-    users.push({
-        userId,
-        rooms:[],
-        ws
-    })
+
+    const queryParams = new URLSearchParams((request.url ?? "").split('?')[1]);
+    const token = queryParams.get('token');
+
+    // Verify the token once. Messages that arrive while it is being checked
+    // (the client sends join_room as soon as the socket opens) wait for it.
+    const ready: Promise<user | null> = verifyToken(token).then((verifiedUserId) => {
+        if (!verifiedUserId) {
+            console.log("Invalid or missing token, closing connection");
+            ws.close(1008, "Unauthorized");
+            return null;
+        }
+        console.log("User authenticated:", verifiedUserId);
+        const newUser: user = { userId: verifiedUserId, rooms: [], ws };
+        users.push(newUser);
+        return newUser;
+    });
 
     ws.on("message", async (data) => {
         try {
-            const parsedData = JSON.parse(data as unknown as string);   
+            const user = await ready;
+            if (!user) return;
+            const userId = user.userId;
+
+            const parsedData = JSON.parse(data as unknown as string);
             console.log("Received message:", parsedData.type, "from user:", userId);
-            
-            const user = users.find(x => x.ws === ws);
-            if (!user) {
-                console.log("User not found in users array");
+
+            // Room IDs arrive as strings or numbers; compare them as strings
+            if (parsedData.roomId !== undefined) {
+                parsedData.roomId = String(parsedData.roomId);
+            }
+
+            if (ROOM_WRITE_TYPES.has(parsedData.type) && !user.rooms.includes(parsedData.roomId)) {
+                console.log(`Rejected ${parsedData.type} from ${userId}: not in room ${parsedData.roomId}`);
+                ws.send(JSON.stringify({ type: "error", message: "Join the room before sending to it", roomId: parsedData.roomId }));
                 return;
             }
-          
+
             if (parsedData.type === "join_room") {
                 console.log("User joining room:", parsedData.roomId);
-                
+
+                if (!(await roomExists(parsedData.roomId))) {
+                    ws.send(JSON.stringify({ type: "error", message: "Room not found", roomId: parsedData.roomId }));
+                    return;
+                }
+
                 // Check if user is already in this room
                 if (!user.rooms.includes(parsedData.roomId)) {
                     user.rooms.push(parsedData.roomId);
@@ -370,10 +369,12 @@ wss.on("connection",function connection(ws,request){
         }
     });
       
-    ws.on("close", () => {
+    ws.on("close", async () => {
+        const user = await ready;
+        if (!user) return;
+        const userId = user.userId;
         console.log("WebSocket connection closed for user:", userId);
-        const user = users.find(user => user.ws === ws);
-        if (user) {
+        if (users.includes(user)) {
             console.log(`User ${userId} was in rooms:`, user.rooms);
             
             // Broadcast participant count updates for all rooms the user was in
@@ -409,6 +410,6 @@ wss.on("connection",function connection(ws,request){
     });
       
     ws.on("error", (error) => {
-        console.error("WebSocket error for user:", userId, error);
+        console.error("WebSocket error:", error);
     });
 })

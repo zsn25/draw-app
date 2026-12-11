@@ -43,7 +43,7 @@ flowchart LR
 ```
 apps/
   excelidraw-frontend/   Next.js app; the canvas engine is in draw/Game.ts
-  http-backned/          Express API: auth, rooms, saved shapes (port 3002)
+  http-backend/          Express API: auth, rooms, saved shapes (port 3002)
   ws-backend/            WebSocket server for real-time sync (port 8081)
   ml-backend/            Optional Python AI service (port 3003)
 packages/
@@ -57,7 +57,7 @@ packages/
 
 ### Prerequisites
 
-- **Node.js 22 LTS.** The two backends currently crash on Node 25 and later, because `jsonwebtoken` depends on a package that uses a Node API removed in Node 25. The frontend runs on newer versions.
+- **Node.js 22.9 or later** (tested on Node 26). The backends load their `.env` with `--env-file-if-exists`, which needs 22.9+.
 - **pnpm 9**: `npm install -g pnpm@9`
 - **PostgreSQL**, running locally or hosted.
 
@@ -83,12 +83,25 @@ pnpm exec prisma migrate deploy
 pnpm exec prisma generate
 ```
 
-### 3. Start the servers
+### 3. Configure the backends
 
-Run each one in its own terminal, from the repository root. Both backends need `DATABASE_URL` set. Set `JWT_SECRET` to the same value for both; without it they fall back to an insecure development default.
+Copy `.env.example` to `.env` in both `apps/http-backend` and `apps/ws-backend`, then set:
+
+- `DATABASE_URL`: the same database as above.
+- `JWT_SECRET`: a random value, **the same in both files**. Generate one with:
+
+  ```bash
+  node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+  ```
+
+The backends refuse to start if `JWT_SECRET` is missing, shorter than 16 characters, or left as the example placeholder.
+
+### 4. Start the servers
+
+Run each one in its own terminal, from the repository root:
 
 ```bash
-cd apps/http-backned && pnpm dev          # HTTP API on http://localhost:3002
+cd apps/http-backend && pnpm dev          # HTTP API on http://localhost:3002
 cd apps/ws-backend && pnpm dev            # WebSocket server on ws://localhost:8081
 cd apps/excelidraw-frontend && pnpm dev   # Frontend on http://localhost:3001
 ```
@@ -101,8 +114,7 @@ Open **http://localhost:3001**, create an account and start a room. To see real-
 
 ## Roadmap
 
-- Return a clean `401` for invalid tokens and require `JWT_SECRET` in every environment
-- Make the backends run on current Node versions
+- Token expiry and sign-out
 - API tests and an end-to-end test for draw → refresh → shape still in place
 - Continuous integration with GitHub Actions
 - Live deployment
