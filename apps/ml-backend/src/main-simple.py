@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 app = FastAPI(
-    title="Draw-App ML Backend",
+    title="DrawSync ML Backend",
     description="AI-powered drawing analysis and generation backend (Simplified Version)",
     version="1.0.0"
 )
@@ -32,7 +32,7 @@ app.add_middleware(
 @app.get("/")
 async def root():
     """Health check endpoint"""
-    return {"message": "Draw-App ML Backend is running!", "status": "healthy", "version": "simplified"}
+    return {"message": "DrawSync ML Backend is running!", "status": "healthy", "version": "simplified"}
 @app.post("/enhance-drawing")
 async def enhance_drawing(
     image: UploadFile = File(...),

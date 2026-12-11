@@ -1,4 +1,4 @@
-# Draw-App AI Backend 🧠
+# DrawSync AI Backend 🧠
 
 AI-powered backend service for intelligent drawing features. Converts rough sketches to neat shapes, detects diagram types, recognizes handwriting, and provides AI assistance.
 

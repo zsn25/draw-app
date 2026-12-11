@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Test script for Draw-App AI Features
+Test script for DrawSync AI Features
 Tests: Shape Recognition, Diagram Detection, OCR, AI Assistant
 """
 
@@ -199,7 +199,7 @@ def test_complete_analysis():
 
 def main():
     """Run all AI feature tests"""
-    print("🧠 Draw-App AI Features Test Suite")
+    print("🧠 DrawSync AI Features Test Suite")
     print("=" * 50)
     
     # Wait for service to be ready

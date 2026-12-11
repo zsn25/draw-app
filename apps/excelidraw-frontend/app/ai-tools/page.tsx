@@ -20,7 +20,7 @@ export default function AIToolsPage() {
               <ArrowLeft className="h-5 w-5" />
             </button>
             <Brain className="h-8 w-8 text-purple-600" />
-            <span className="ml-2 text-xl font-bold">Draw-App AI</span>
+            <span className="ml-2 text-xl font-bold">DrawSync AI</span>
           </div>
           <div className="flex items-center space-x-4">
             <span className="text-sm text-gray-500">AI-Powered Drawing Intelligence</span>

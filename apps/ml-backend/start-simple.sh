@@ -2,7 +2,7 @@
 
 # Simple ML Backend Startup Script
 
-echo "🚀 Starting Draw-App ML Backend (Simplified)..."
+echo "🚀 Starting DrawSync ML Backend (Simplified)..."
 
 # Check if virtual environment exists
 if [ ! -d "venv" ]; then

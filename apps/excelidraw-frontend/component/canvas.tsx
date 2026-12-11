@@ -623,7 +623,7 @@ export function Canvas({
                             <div className="w-7 h-7 bg-black rounded-lg flex items-center justify-center">
                                 <PenLine className="w-4 h-4 text-white" />
                             </div>
-                            <h1 className="text-base font-semibold text-gray-900">Draw-App</h1>
+                            <h1 className="text-base font-semibold text-gray-900">DrawSync</h1>
                         </div>
                         <div className="flex items-center space-x-2">
                             <div className={`w-2 h-2 rounded-full animate-pulse ${isConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
@@ -1047,7 +1047,7 @@ export function Canvas({
                                 <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
                                     <PenLine className="w-8 h-8 text-white" />
                                 </div>
-                                <h2 className="text-xl font-bold text-gray-900 mb-2">Welcome to Draw-App!</h2>
+                                <h2 className="text-xl font-bold text-gray-900 mb-2">Welcome to DrawSync!</h2>
                                 <p className="text-gray-600 text-sm">Start drawing and collaborating in real-time</p>
                             </div>
                             

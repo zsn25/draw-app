@@ -16,7 +16,7 @@ function App() {
         <nav className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center">
             <PenTool className="h-8 w-8 text-blue-600" />
-            <span className="ml-2 text-xl font-bold">ExcileDraw</span>
+            <span className="ml-2 text-xl font-bold">DrawSync</span>
           </div>
           <div className="flex items-center space-x-4">
             <a href={REPO_URL} target="_blank" rel="noopener noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub" className="text-gray-600 hover:text-gray-900">
@@ -39,7 +39,7 @@ function App() {
               sketching and planning
             </h1>
             <p className="text-xl text-gray-600 mb-8 max-w-2xl mx-auto">
-              ExcileDraw is a virtual whiteboard that lets you easily sketch diagrams that have a hand-drawn feel to them.
+              DrawSync is a virtual whiteboard that lets you easily sketch diagrams that have a hand-drawn feel to them.
             </p>
             <button  onClick = {()=>{
               Router.push("/signup");
@@ -144,7 +144,7 @@ function App() {
             <div className="text-center">
               <h2 className="text-3xl font-bold mb-4">Join Our Community</h2>
               <p className="text-gray-600 mb-8">
-                ExcileDraw is used by millions of people around the world
+                DrawSync is used by millions of people around the world
               </p>
               <div className="flex items-center justify-center space-x-8">
                 <div className="text-center">
