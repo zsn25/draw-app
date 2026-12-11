@@ -51,15 +51,17 @@ packages/
   common/                Shared Zod schemas for request validation
   backend-common/        Shared backend config (JWT secret)
   ui/, eslint-config/, typescript-config/
+tests/                   Playwright API and browser tests
+docker-compose.yml       Local PostgreSQL
 ```
 
 ## Running it locally
 
 ### Prerequisites
 
-- **Node.js 22.9 or later** (tested on Node 26). The backends load their `.env` with `--env-file-if-exists`, which needs 22.9+.
+- **Node.js 22.9 or later** (CI runs Node 22 and 26). The backends load their `.env` with `--env-file-if-exists`, which needs 22.9+.
 - **pnpm 9**: `npm install -g pnpm@9`
-- **PostgreSQL**, running locally or hosted.
+- **PostgreSQL**: the easiest way is Docker (`docker compose up -d --wait` in the repository root starts PostgreSQL 17 with the settings below). Any local or hosted PostgreSQL also works.
 
 ### 1. Install dependencies
 
@@ -69,11 +71,7 @@ pnpm install
 
 ### 2. Set up the database
 
-Create `packages/db/.env`:
-
-```bash
-DATABASE_URL="postgresql://postgres:postgres@localhost:5432/drawsync"
-```
+Copy `packages/db/.env.example` to `packages/db/.env`. Its `DATABASE_URL` matches the Docker database; change it if you use your own.
 
 Then create the tables and generate the Prisma client:
 
@@ -108,6 +106,24 @@ cd apps/excelidraw-frontend && pnpm dev   # Frontend on http://localhost:3001
 
 Open **http://localhost:3001**, create an account and start a room. To see real-time sync, open the same room in a second browser window.
 
+## Tests
+
+The tests use [Playwright](https://playwright.dev) and need the database running (steps 2 and 3 above). They start the three servers themselves, or reuse the ones you already have running.
+
+```bash
+pnpm exec playwright install chromium   # once, downloads the test browser
+pnpm test                               # everything
+pnpm test:api                           # API and WebSocket tests only (no browser)
+pnpm test:browser                       # the end-to-end browser test only
+```
+
+To use a browser you already have instead of downloading one, set `PW_CHANNEL=msedge` or `PW_CHANNEL=chrome`.
+
+- **API tests** (`tests/api.spec.ts`) cover sign-up and sign-in, clean 401s for missing, forged or old-secret tokens, the WebSocket server refusing bad tokens, writes before joining a room and nonexistent rooms, a shape reaching another client and being saved, and the backends refusing a weak `JWT_SECRET`.
+- **Browser test** (`tests/board.spec.ts`) signs in, creates a room, draws a rectangle, checks it appears live in a second tab, then reloads and checks it is drawn again in the same place.
+
+Every push to `main` and every pull request runs the build and all tests on Node 22 and 26 in [GitHub Actions](.github/workflows/ci.yml), against PostgreSQL started from `docker-compose.yml`.
+
 ### Optional: AI service
 
 `apps/ml-backend` is a separate FastAPI service on port 3003 that powers the AI tools page. Use **Python 3.11**: its pinned packages, such as numpy 1.24, don't install on much newer versions. See [apps/ml-backend/README.md](apps/ml-backend/README.md). The whiteboard works without it.
@@ -115,8 +131,8 @@ Open **http://localhost:3001**, create an account and start a room. To see real-
 ## Roadmap
 
 - Token expiry and sign-out
-- API tests and an end-to-end test for draw → refresh → shape still in place
-- Continuous integration with GitHub Actions
+- Allow email addresses longer than 20 characters, and return 400 for invalid sign-up and sign-in input
+- Send users with an expired or rejected login back to sign in instead of showing "No connection"
 - Live deployment
 - Live cursors and shareable room links
 
