@@ -6,6 +6,7 @@ const REPO_URL = "https://github.com/zsn25/draw-app";
 const LINKEDIN_URL = "https://www.linkedin.com/in/zeeshan-anjum-46779a378";
 const PORTFOLIO_URL = "https://zsn25.github.io";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 
 function App() {
   const Router = useRouter();
@@ -50,11 +51,13 @@ function App() {
 
           {/* Feature Preview */}
           <div className="mt-16 bg-gray-50 rounded-xl p-4 shadow-lg">
-            <img
-              src="https://images.unsplash.com/photo-1611224923853-80b023f02d71?auto=format&fit=crop&w=2000&q=80"
-              alt="Whiteboard Preview"
-              className="rounded-lg w-full object-cover"
-              style={{ height: '500px' }}
+            <Image
+              src="/preview.png"
+              alt="A DrawSync board with two rectangles labelled You and Teammate connected to a Live sync circle"
+              width={1280}
+              height={800}
+              priority
+              className="rounded-lg w-full h-auto border border-gray-200"
             />
           </div>
 
