@@ -129,6 +129,8 @@ export class Game {
   private maxScale = 5;
   private viewportWidth: number = 0;
   private viewportHeight: number = 0;
+  private viewportReady: boolean = false;
+  private windowResizeHandler = () => requestAnimationFrame(() => this.clearCanvas());
 
   // Stable keyboard handlers for add/removeEventListener
   private keyDownHandler!: (e: KeyboardEvent) => void;
@@ -183,6 +185,11 @@ export class Game {
     this.ctx.imageSmoothingEnabled = true;
     this.ctx.imageSmoothingQuality = 'high';
     
+    // Centre the view before anything is drawn or any input is converted to world coordinates
+    this.syncViewport();
+    // The canvas is resized (and wiped) by its React parent; redraw afterwards
+    window.addEventListener("resize", this.windowResizeHandler);
+
     this.init();
     this.initHandlers();
     this.initMouseHandlers();
@@ -191,6 +198,7 @@ export class Game {
   }
 
   destroy() {
+    window.removeEventListener("resize", this.windowResizeHandler);
     // Cancel any pending animation frames
     if (this.animationFrameId) {
       cancelAnimationFrame(this.animationFrameId);
@@ -679,16 +687,8 @@ export class Game {
         shape && typeof shape === 'object' && shape.type && (shape as any).id
       );
       this.cleanupShapes(); // Additional cleanup
+      // The viewport is already centred (syncViewport), so saved shapes appear where they were drawn
       this.clearCanvas();
-      
-      // Initialize viewport
-      this.viewportWidth = this.canvas.width;
-      this.viewportHeight = this.canvas.height;
-      
-      // Center the viewport initially
-      this.offsetX = this.viewportWidth / 2;
-      this.offsetY = this.viewportHeight / 2;
-      
     } catch (error) {
       console.error("Error loading existing shapes:", error);
       this.existingShapes = [];
@@ -700,8 +700,30 @@ export class Game {
     }, 10000); // Clean up every 10 seconds
   }
 
+  // World (0, 0) sits at the centre of the canvas. Centre it once, and when the canvas
+  // changes size keep the same world point in the middle instead of shifting the drawing.
+  private syncViewport() {
+    const width = this.canvas.width;
+    const height = this.canvas.height;
+    if (!this.viewportReady) {
+      this.viewportWidth = width;
+      this.viewportHeight = height;
+      this.offsetX = width / 2;
+      this.offsetY = height / 2;
+      this.viewportReady = true;
+      return;
+    }
+    if (width !== this.viewportWidth || height !== this.viewportHeight) {
+      this.offsetX += (width - this.viewportWidth) / 2;
+      this.offsetY += (height - this.viewportHeight) / 2;
+      this.viewportWidth = width;
+      this.viewportHeight = height;
+    }
+  }
+
   // Convert screen coordinates to world coordinates
   public screenToWorld(screenX: number, screenY: number): { x: number, y: number } {
+    this.syncViewport();
     return {
       x: (screenX - this.offsetX) / this.scale,
       y: (screenY - this.offsetY) / this.scale
@@ -1480,7 +1502,9 @@ export class Game {
       cancelAnimationFrame(this.animationFrameId);
       this.animationFrameId = null;
     }
-    
+
+    this.syncViewport();
+
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     
     // Create a subtle grid background
