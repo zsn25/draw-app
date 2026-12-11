@@ -1,6 +1,5 @@
 import express from "express";
-import Jwt from "jsonwebtoken";
-import {JWT_SECRET}  from "@repo/backend-common/config"
+import { signToken } from "@repo/backend-common/auth"
 import {CreateUserSchema,SigninSchema,CreateRoomSchema} from "@repo/common/types"
 import {prismaClient} from "@repo/db/client"
 import { parse } from "path";
@@ -73,9 +72,7 @@ app.post("/signin",async(req,res)=>{
         return
     }
 
-    const token  = Jwt.sign({
-        userId :user?.id
-    },JWT_SECRET);
+    const token = await signToken(user.id);
    res.json({   
        token 
    })

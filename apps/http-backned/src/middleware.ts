@@ -1,24 +1,26 @@
 import { NextFunction, Request, Response } from "express";
-import jwt, { JwtPayload } from "jsonwebtoken";
-import { JWT_SECRET } from "@repo/backend-common/config";
+import { verifyToken } from "@repo/backend-common/auth";
 
+/**
+ * Require a valid "Authorization: Bearer <token>" header.
+ * Responds 401 with a JSON message for a missing, malformed or invalid token.
+ */
+export async function Middleware(req: Request, res: Response, next: NextFunction) {
+    const authHeader = req.headers["authorization"] ?? "";
+    const [scheme, token] = authHeader.split(" ");
 
-export function Middleware(req: Request, res: Response, next: NextFunction) {
-    const authHeader= req.headers["authorization"] ?? "";
-    if (!authHeader) {
-        res.status(401).json({ message: "Unauthorized: No token provided" });
+    if (scheme !== "Bearer" || !token) {
+        res.status(401).json({ message: "Unauthorized: missing or malformed token" });
         return;
     }
-    const token = authHeader.split(" ")[1];
-    const decoded = jwt.verify(token as string, JWT_SECRET);
 
-    if (decoded) {
-        // @ts-ignore: TODO: Fix this
-        req.userId = decoded.userId;
-        next();
-    } else {
-        res.status(403).json({
-            message: "Unauthorized"
-        })
+    const userId = await verifyToken(token);
+    if (!userId) {
+        res.status(401).json({ message: "Unauthorized: invalid token" });
+        return;
     }
+
+    // @ts-ignore: TODO: add userId to the Express Request type
+    req.userId = userId;
+    next();
 }
