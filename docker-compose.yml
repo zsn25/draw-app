@@ -1,0 +1,23 @@
+# Local PostgreSQL for DrawSync.
+#   docker compose up -d --wait   start it and wait until it is ready
+#   docker compose down           stop it (add -v to also delete the data)
+# Matches the DATABASE_URL in the .env.example files.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: drawsync
+    ports:
+      - "5432:5432"
+    volumes:
+      - drawsync-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d drawsync"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  drawsync-db:
