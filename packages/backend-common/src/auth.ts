@@ -1,5 +1,5 @@
 import { SignJWT, jwtVerify } from "jose";
-import { JWT_SECRET } from "./index";
+import { JWT_SECRET } from "@repo/backend-common/config";
 
 const ALGORITHM = "HS256";
 const key = new TextEncoder().encode(JWT_SECRET);
