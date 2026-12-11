@@ -1,7 +1,7 @@
 {
   "name": "ml-backend",
   "version": "1.0.0",
-  "description": "ML Backend for AI integration in Draw-App",
+  "description": "ML Backend for AI integration in DrawSync",
   "main": "src/main.py",
   "scripts": {
     "dev": "bash start-simple.sh",

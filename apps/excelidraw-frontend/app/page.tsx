@@ -1,7 +1,12 @@
 "use client"
 import React from 'react';
-import { Github, Twitter, Heart, Share2, Lock, Sparkles, PenTool } from 'lucide-react';
+import { Github, Linkedin, Heart, Share2, Database, Shapes, Sparkles, PenTool } from 'lucide-react';
+
+const REPO_URL = "https://github.com/zsn25/draw-app";
+const LINKEDIN_URL = "https://www.linkedin.com/in/zeeshan-anjum-46779a378";
+const PORTFOLIO_URL = "https://zsn25.github.io";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 
 function App() {
   const Router = useRouter();
@@ -12,14 +17,14 @@ function App() {
         <nav className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center">
             <PenTool className="h-8 w-8 text-blue-600" />
-            <span className="ml-2 text-xl font-bold">ExcileDraw</span>
+            <span className="ml-2 text-xl font-bold">DrawSync</span>
           </div>
           <div className="flex items-center space-x-4">
-            <a href="https://github.com/adnan7398" className="text-gray-600 hover:text-gray-900">
+            <a href={REPO_URL} target="_blank" rel="noopener noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub" className="text-gray-600 hover:text-gray-900">
               <Github className="h-5 w-5" />
             </a>
-            <a href="https://x.com/?lang=en&mx=2" className="text-gray-600 hover:text-gray-900">
-              <Twitter className="h-5 w-5" />
+            <a href={LINKEDIN_URL} target="_blank" rel="noopener noreferrer" aria-label="LinkedIn profile" title="LinkedIn profile" className="text-gray-600 hover:text-gray-900">
+              <Linkedin className="h-5 w-5" />
             </a>
           </div>
         </nav>
@@ -30,12 +35,12 @@ function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
           <div className="text-center">
             <h1 className="text-4xl sm:text-6xl font-bold text-gray-900 mb-6">
-              Virtual whiteboard for
+              Virtual whiteboard for{" "}
               <br />
               sketching and planning
             </h1>
             <p className="text-xl text-gray-600 mb-8 max-w-2xl mx-auto">
-              ExcileDraw is a virtual whiteboard that lets you easily sketch diagrams that have a hand-drawn feel to them.
+              DrawSync is a shared whiteboard where everyone in a room sketches diagrams together and sees each change instantly.
             </p>
             <button  onClick = {()=>{
               Router.push("/signup");
@@ -46,11 +51,13 @@ function App() {
 
           {/* Feature Preview */}
           <div className="mt-16 bg-gray-50 rounded-xl p-4 shadow-lg">
-            <img
-              src="https://images.unsplash.com/photo-1611224923853-80b023f02d71?auto=format&fit=crop&w=2000&q=80"
-              alt="Whiteboard Preview"
-              className="rounded-lg w-full object-cover"
-              style={{ height: '500px' }}
+            <Image
+              src="/preview.png"
+              alt="A DrawSync board with two rectangles labelled You and Teammate connected to a Live sync circle"
+              width={1280}
+              height={800}
+              priority
+              className="rounded-lg w-full h-auto border border-gray-200"
             />
           </div>
 
@@ -65,17 +72,17 @@ function App() {
             </div>
             <div className="text-center p-6">
               <div className="bg-blue-100 w-12 h-12 rounded-lg flex items-center justify-center mx-auto mb-4">
-                <Lock className="h-6 w-6 text-blue-600" />
+                <Database className="h-6 w-6 text-blue-600" />
               </div>
-              <h3 className="text-xl font-semibold mb-2">End-to-End Encryption</h3>
-              <p className="text-gray-600">Your drawings are secure with end-to-end encryption.</p>
+              <h3 className="text-xl font-semibold mb-2">Saved Automatically</h3>
+              <p className="text-gray-600">Every shape is saved as you draw, so your board is still there after a refresh.</p>
             </div>
             <div className="text-center p-6">
               <div className="bg-blue-100 w-12 h-12 rounded-lg flex items-center justify-center mx-auto mb-4">
-                <Sparkles className="h-6 w-6 text-blue-600" />
+                <Shapes className="h-6 w-6 text-blue-600" />
               </div>
-              <h3 className="text-xl font-semibold mb-2">Beautiful Hand-drawn Style</h3>
-              <p className="text-gray-600">Create diagrams that look like they were drawn by hand.</p>
+              <h3 className="text-xl font-semibold mb-2">Shapes, Pencil and Text</h3>
+              <p className="text-gray-600">Draw rectangles, circles and freehand lines, add text, then move, resize or erase.</p>
             </div>
           </div>
 
@@ -134,27 +141,20 @@ function App() {
           </div>
         </div>
 
-        {/* Community Section */}
+        {/* Tech Stack Section */}
         <div className="bg-gray-50 py-16">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="text-center">
-              <h2 className="text-3xl font-bold mb-4">Join Our Community</h2>
+              <h2 className="text-3xl font-bold mb-4">Built With</h2>
               <p className="text-gray-600 mb-8">
-                ExcileDraw is used by millions of people around the world
+                An open-source Turborepo monorepo with a separate real-time server
               </p>
-              <div className="flex items-center justify-center space-x-8">
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-blue-600">2M+</div>
-                  <div className="text-gray-600">Users</div>
-                </div>
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-blue-600">10M+</div>
-                  <div className="text-gray-600">Drawings</div>
-                </div>
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-blue-600">150+</div>
-                  <div className="text-gray-600">Countries</div>
-                </div>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                {["Next.js", "TypeScript", "WebSockets", "Express", "PostgreSQL", "Prisma", "Turborepo"].map((tech) => (
+                  <span key={tech} className="bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-full text-sm font-medium">
+                    {tech}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
@@ -170,10 +170,8 @@ function App() {
               <span className="text-gray-600">Made with love for the community</span>
             </div>
             <div className="flex items-center space-x-6">
-              <a href="#" className="text-gray-600 hover:text-gray-900">About</a>
-              <a href="#" className="text-gray-600 hover:text-gray-900">Blog</a>
-              <a href="#" className="text-gray-600 hover:text-gray-900">Terms</a>
-              <a href="#" className="text-gray-600 hover:text-gray-900">Privacy</a>
+              <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="text-gray-600 hover:text-gray-900">Source code</a>
+              <a href={PORTFOLIO_URL} target="_blank" rel="noopener noreferrer" className="text-gray-600 hover:text-gray-900">Portfolio</a>
             </div>
           </div>
         </div>

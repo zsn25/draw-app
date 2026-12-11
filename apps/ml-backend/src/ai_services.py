@@ -1,5 +1,5 @@
 """
-AI Services for Draw-App
+AI Services for DrawSync
 Core AI features: Shape Recognition, Diagram Detection, OCR, AI Assistance
 """
 

@@ -1,85 +1,113 @@
-# Turborepo starter
+# DrawSync
 
-This Turborepo starter is maintained by the Turborepo core team.
+A real-time collaborative whiteboard. Everyone in a room draws on the same board, sees each change instantly, and finds the board exactly as they left it after a refresh.
 
-## Using this example
+![A DrawSync board: two rectangles labelled You and Teammate, connected to a circle labelled Live sync](docs/screenshot-board.png)
 
-Run the following command:
+## Features
 
-```sh
-npx create-turbo@latest
+- **Real-time collaboration**: shapes, edits and erases are broadcast to everyone in the room over WebSockets, with a live participant count.
+- **Saved automatically**: every change is stored in PostgreSQL *before* it is broadcast, so a refresh or a late joiner always sees the full board.
+- **Drawing tools**: rectangles, circles, freehand pencil and text. Move, resize, erase, undo and redo.
+- **Infinite canvas**: pan and zoom. Shapes are stored in world coordinates, so they keep their place at any screen size.
+- **Accounts and rooms**: sign up, sign in with JWT, create a room or join one by its ID.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Browser["Next.js frontend<br/>(canvas engine)"] -- "sign up / sign in,<br/>create room, load shapes" --> HTTP["HTTP API<br/>Express + JWT"]
+    Browser <-- "draw / edit / erase<br/>(WebSocket)" --> WS["Real-time server<br/>ws"]
+    HTTP --> DB[("PostgreSQL<br/>via Prisma")]
+    WS -- "save first,<br/>then broadcast" --> DB
 ```
 
-## What's inside?
+1. The user signs in through the **HTTP API**, which returns a JWT.
+2. The frontend opens a **WebSocket** with that token. The server verifies it and joins the user to the room.
+3. When someone draws, the canvas sends the shape as a message. The WebSocket server **saves it to PostgreSQL first, then sends it to everyone else in the room**.
+4. When a board opens, the frontend loads all saved shapes from the HTTP API and draws them in place.
 
-This Turborepo includes the following packages/apps:
+## Tech stack
 
-### Apps and Packages
+| Area | Technology |
+|---|---|
+| Frontend | Next.js 15, React 19, TypeScript, Tailwind CSS, HTML Canvas |
+| HTTP API | Node.js, Express, JSON Web Tokens, bcrypt, Zod |
+| Real-time | Node.js, `ws` WebSocket server |
+| Database | PostgreSQL, Prisma ORM |
+| Monorepo | Turborepo, pnpm workspaces |
+| AI service (optional) | Python, FastAPI |
 
-- `docs`: a [Next.js](https://nextjs.org/) app
-- `web`: another [Next.js](https://nextjs.org/) app
-- `@repo/ui`: a stub React component library shared by both `web` and `docs` applications
-- `@repo/eslint-config`: `eslint` configurations (includes `eslint-config-next` and `eslint-config-prettier`)
-- `@repo/typescript-config`: `tsconfig.json`s used throughout the monorepo
-
-Each package/app is 100% [TypeScript](https://www.typescriptlang.org/).
-
-### Utilities
-
-This Turborepo has some additional tools already setup for you:
-
-- [TypeScript](https://www.typescriptlang.org/) for static type checking
-- [ESLint](https://eslint.org/) for code linting
-- [Prettier](https://prettier.io) for code formatting
-
-### Build
-
-To build all apps and packages, run the following command:
+## Project structure
 
 ```
-cd my-turborepo
-pnpm build
+apps/
+  excelidraw-frontend/   Next.js app; the canvas engine is in draw/Game.ts
+  http-backned/          Express API: auth, rooms, saved shapes (port 3002)
+  ws-backend/            WebSocket server for real-time sync (port 8081)
+  ml-backend/            Optional Python AI service (port 3003)
+packages/
+  db/                    Prisma schema, migrations and client
+  common/                Shared Zod schemas for request validation
+  backend-common/        Shared backend config (JWT secret)
+  ui/, eslint-config/, typescript-config/
 ```
 
-### Develop
+## Running it locally
 
-To develop all apps and packages, run the following command:
+### Prerequisites
 
-```
-cd my-turborepo
-pnpm dev
-```
+- **Node.js 22 LTS.** The two backends currently crash on Node 25 and later, because `jsonwebtoken` depends on a package that uses a Node API removed in Node 25. The frontend runs on newer versions.
+- **pnpm 9**: `npm install -g pnpm@9`
+- **PostgreSQL**, running locally or hosted.
 
-### Remote Caching
+### 1. Install dependencies
 
-> [!TIP]
-> Vercel Remote Cache is free for all plans. Get started today at [vercel.com](https://vercel.com/signup?/signup?utm_source=remote-cache-sdk&utm_campaign=free_remote_cache).
-
-Turborepo can use a technique known as [Remote Caching](https://turbo.build/repo/docs/core-concepts/remote-caching) to share cache artifacts across machines, enabling you to share build caches with your team and CI/CD pipelines.
-
-By default, Turborepo will cache locally. To enable Remote Caching you will need an account with Vercel. If you don't have an account you can [create one](https://vercel.com/signup?utm_source=turborepo-examples), then enter the following commands:
-
-```
-cd my-turborepo
-npx turbo login
+```bash
+pnpm install
 ```
 
-This will authenticate the Turborepo CLI with your [Vercel account](https://vercel.com/docs/concepts/personal-accounts/overview).
+### 2. Set up the database
 
-Next, you can link your Turborepo to your Remote Cache by running the following command from the root of your Turborepo:
+Create `packages/db/.env`:
 
+```bash
+DATABASE_URL="postgresql://postgres:postgres@localhost:5432/drawsync"
 ```
-npx turbo link
+
+Then create the tables and generate the Prisma client:
+
+```bash
+cd packages/db
+pnpm exec prisma migrate deploy
+pnpm exec prisma generate
 ```
 
-## Useful Links
+### 3. Start the servers
 
-Learn more about the power of Turborepo:
+Run each one in its own terminal, from the repository root. Both backends need `DATABASE_URL` set. Set `JWT_SECRET` to the same value for both; without it they fall back to an insecure development default.
 
-- [Tasks](https://turbo.build/repo/docs/core-concepts/monorepos/running-tasks)
-- [Caching](https://turbo.build/repo/docs/core-concepts/caching)
-- [Remote Caching](https://turbo.build/repo/docs/core-concepts/remote-caching)
-- [Filtering](https://turbo.build/repo/docs/core-concepts/monorepos/filtering)
-- [Configuration Options](https://turbo.build/repo/docs/reference/configuration)
-- [CLI Usage](https://turbo.build/repo/docs/reference/command-line-reference)
-# draw-app
+```bash
+cd apps/http-backned && pnpm dev          # HTTP API on http://localhost:3002
+cd apps/ws-backend && pnpm dev            # WebSocket server on ws://localhost:8081
+cd apps/excelidraw-frontend && pnpm dev   # Frontend on http://localhost:3001
+```
+
+Open **http://localhost:3001**, create an account and start a room. To see real-time sync, open the same room in a second browser window.
+
+### Optional: AI service
+
+`apps/ml-backend` is a separate FastAPI service on port 3003 that powers the AI tools page. Use **Python 3.11**: its pinned packages, such as numpy 1.24, don't install on much newer versions. See [apps/ml-backend/README.md](apps/ml-backend/README.md). The whiteboard works without it.
+
+## Roadmap
+
+- Return a clean `401` for invalid tokens and require `JWT_SECRET` in every environment
+- Make the backends run on current Node versions
+- API tests and an end-to-end test for draw → refresh → shape still in place
+- Continuous integration with GitHub Actions
+- Live deployment
+- Live cursors and shareable room links
+
+## Author
+
+Built by [Zeeshan Anjum](https://github.com/zsn25).

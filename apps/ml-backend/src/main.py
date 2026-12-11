@@ -1,5 +1,5 @@
 """
-Draw-App ML Backend - AI-Powered Drawing Features
+DrawSync ML Backend - AI-Powered Drawing Features
 Core AI features: Shape Recognition, Diagram Detection, OCR, AI Assistance
 """
 
@@ -29,7 +29,7 @@ from .ai_services import (
 load_dotenv()
 
 app = FastAPI(
-    title="Draw-App AI Backend",
+    title="DrawSync AI Backend",
     description="AI-powered drawing features: Shape Recognition, Diagram Detection, OCR, and AI Assistance",
     version="2.0.0"
 )
@@ -53,7 +53,7 @@ ai_assistant = AIAssistantService()
 async def root():
     """Health check endpoint"""
     return {
-        "message": "Draw-App AI Backend is running!", 
+        "message": "DrawSync AI Backend is running!", 
         "status": "healthy", 
         "version": "2.0.0",
         "features": [
