@@ -1,6 +1,6 @@
 "use client"
 import React from 'react';
-import { Github, Linkedin, Heart, Share2, Lock, Sparkles, PenTool } from 'lucide-react';
+import { Github, Linkedin, Heart, Share2, Database, Shapes, Sparkles, PenTool } from 'lucide-react';
 
 const REPO_URL = "https://github.com/zsn25/draw-app";
 const LINKEDIN_URL = "https://www.linkedin.com/in/zeeshan-anjum-46779a378";
@@ -34,12 +34,12 @@ function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
           <div className="text-center">
             <h1 className="text-4xl sm:text-6xl font-bold text-gray-900 mb-6">
-              Virtual whiteboard for
+              Virtual whiteboard for{" "}
               <br />
               sketching and planning
             </h1>
             <p className="text-xl text-gray-600 mb-8 max-w-2xl mx-auto">
-              DrawSync is a virtual whiteboard that lets you easily sketch diagrams that have a hand-drawn feel to them.
+              DrawSync is a shared whiteboard where everyone in a room sketches diagrams together and sees each change instantly.
             </p>
             <button  onClick = {()=>{
               Router.push("/signup");
@@ -69,17 +69,17 @@ function App() {
             </div>
             <div className="text-center p-6">
               <div className="bg-blue-100 w-12 h-12 rounded-lg flex items-center justify-center mx-auto mb-4">
-                <Lock className="h-6 w-6 text-blue-600" />
+                <Database className="h-6 w-6 text-blue-600" />
               </div>
-              <h3 className="text-xl font-semibold mb-2">End-to-End Encryption</h3>
-              <p className="text-gray-600">Your drawings are secure with end-to-end encryption.</p>
+              <h3 className="text-xl font-semibold mb-2">Saved Automatically</h3>
+              <p className="text-gray-600">Every shape is saved as you draw, so your board is still there after a refresh.</p>
             </div>
             <div className="text-center p-6">
               <div className="bg-blue-100 w-12 h-12 rounded-lg flex items-center justify-center mx-auto mb-4">
-                <Sparkles className="h-6 w-6 text-blue-600" />
+                <Shapes className="h-6 w-6 text-blue-600" />
               </div>
-              <h3 className="text-xl font-semibold mb-2">Beautiful Hand-drawn Style</h3>
-              <p className="text-gray-600">Create diagrams that look like they were drawn by hand.</p>
+              <h3 className="text-xl font-semibold mb-2">Shapes, Pencil and Text</h3>
+              <p className="text-gray-600">Draw rectangles, circles and freehand lines, add text, then move, resize or erase.</p>
             </div>
           </div>
 
@@ -138,27 +138,20 @@ function App() {
           </div>
         </div>
 
-        {/* Community Section */}
+        {/* Tech Stack Section */}
         <div className="bg-gray-50 py-16">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="text-center">
-              <h2 className="text-3xl font-bold mb-4">Join Our Community</h2>
+              <h2 className="text-3xl font-bold mb-4">Built With</h2>
               <p className="text-gray-600 mb-8">
-                DrawSync is used by millions of people around the world
+                An open-source Turborepo monorepo with a separate real-time server
               </p>
-              <div className="flex items-center justify-center space-x-8">
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-blue-600">2M+</div>
-                  <div className="text-gray-600">Users</div>
-                </div>
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-blue-600">10M+</div>
-                  <div className="text-gray-600">Drawings</div>
-                </div>
-                <div className="text-center">
-                  <div className="text-3xl font-bold text-blue-600">150+</div>
-                  <div className="text-gray-600">Countries</div>
-                </div>
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                {["Next.js", "TypeScript", "WebSockets", "Express", "PostgreSQL", "Prisma", "Turborepo"].map((tech) => (
+                  <span key={tech} className="bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-full text-sm font-medium">
+                    {tech}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
