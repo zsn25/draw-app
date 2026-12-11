@@ -1,10 +1,17 @@
 "use client";
 
-import { getWsUrl } from "@/config";
+import { getCanvasPath, getWsUrl } from "@/config";
 import { initDraw } from "@/draw";
 import { useEffect, useRef, useState } from "react";
 import {Canvas } from "./canvas";
 import { Wifi, WifiOff, RefreshCw, AlertCircle } from "lucide-react";
+
+/** Clears a missing or rejected login and goes to sign-in, returning to this board afterwards. */
+function sendToSignIn(roomId: string, expired: boolean) {
+    localStorage.removeItem("authToken");
+    const next = encodeURIComponent(getCanvasPath(roomId));
+    window.location.href = `/signin?next=${next}${expired ? "&expired=1" : ""}`;
+}
 
 export function RoomCanvas({roomId}: {roomId: string}) {
     const [socket, setSocket] = useState<WebSocket | null>(null);
@@ -16,7 +23,7 @@ export function RoomCanvas({roomId}: {roomId: string}) {
     const connectWebSocket = () => {
         const token = localStorage.getItem("authToken");
         if (!token) {
-            setConnectionError("No authentication token found. Please sign in again.");
+            sendToSignIn(roomId, false);
             return;
         }
 
@@ -24,9 +31,8 @@ export function RoomCanvas({roomId}: {roomId: string}) {
         setConnectionError(null);
 
         try {
-            const wsUrl = `${getWsUrl()}?token=${token}`;
-            console.log("Attempting to connect to WebSocket:", wsUrl);
-            const ws = new WebSocket(wsUrl);
+            console.log("Attempting to connect to WebSocket:", getWsUrl());
+            const ws = new WebSocket(`${getWsUrl()}?token=${encodeURIComponent(token)}`);
             
             ws.onopen = () => {
                 console.log("WebSocket connected successfully");
@@ -56,7 +62,14 @@ export function RoomCanvas({roomId}: {roomId: string}) {
                 if (retryTimeoutRef.current) {
                     clearTimeout(retryTimeoutRef.current);
                 }
-                
+
+                // 1008: the server rejected the login (expired, or signed with an old secret).
+                // Retrying can't help, so ask the user to sign in again.
+                if (event.code === 1008) {
+                    sendToSignIn(roomId, true);
+                    return;
+                }
+
                 if (event.code !== 1000 && event.code !== 1001) {
                     const delay = Math.min(1000 * Math.pow(2, retryCount), 10000);
                     console.log(`Attempting to reconnect in ${delay}ms... (attempt ${retryCount + 1})`);

@@ -21,11 +21,15 @@ function Home() {
         password,
         name
       })
-      console.log(res.data);
+      if (!res.data.userId) {
+        throw new Error(res.data.message ?? "Sign-up failed.");
+      }
       alert("You are successfully signed up!");
       router.push(`/signin`);
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Something went wrong";
+      const errorMessage = axios.isAxiosError(error)
+        ? error.response?.data?.message ?? error.message
+        : error instanceof Error ? error.message : "Something went wrong";
       alert(`Error: ${errorMessage}`);
     }
   };
