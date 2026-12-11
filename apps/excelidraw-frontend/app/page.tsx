@@ -1,6 +1,10 @@
 "use client"
 import React from 'react';
-import { Github, Twitter, Heart, Share2, Lock, Sparkles, PenTool } from 'lucide-react';
+import { Github, Linkedin, Heart, Share2, Lock, Sparkles, PenTool } from 'lucide-react';
+
+const REPO_URL = "https://github.com/zsn25/draw-app";
+const LINKEDIN_URL = "https://www.linkedin.com/in/zeeshan-anjum-46779a378";
+const PORTFOLIO_URL = "https://zsn25.github.io";
 import { useRouter } from "next/navigation";
 
 function App() {
@@ -15,11 +19,11 @@ function App() {
             <span className="ml-2 text-xl font-bold">ExcileDraw</span>
           </div>
           <div className="flex items-center space-x-4">
-            <a href="https://github.com/adnan7398" className="text-gray-600 hover:text-gray-900">
+            <a href={REPO_URL} target="_blank" rel="noopener noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub" className="text-gray-600 hover:text-gray-900">
               <Github className="h-5 w-5" />
             </a>
-            <a href="https://x.com/?lang=en&mx=2" className="text-gray-600 hover:text-gray-900">
-              <Twitter className="h-5 w-5" />
+            <a href={LINKEDIN_URL} target="_blank" rel="noopener noreferrer" aria-label="LinkedIn profile" title="LinkedIn profile" className="text-gray-600 hover:text-gray-900">
+              <Linkedin className="h-5 w-5" />
             </a>
           </div>
         </nav>
@@ -170,10 +174,8 @@ function App() {
               <span className="text-gray-600">Made with love for the community</span>
             </div>
             <div className="flex items-center space-x-6">
-              <a href="#" className="text-gray-600 hover:text-gray-900">About</a>
-              <a href="#" className="text-gray-600 hover:text-gray-900">Blog</a>
-              <a href="#" className="text-gray-600 hover:text-gray-900">Terms</a>
-              <a href="#" className="text-gray-600 hover:text-gray-900">Privacy</a>
+              <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="text-gray-600 hover:text-gray-900">Source code</a>
+              <a href={PORTFOLIO_URL} target="_blank" rel="noopener noreferrer" className="text-gray-600 hover:text-gray-900">Portfolio</a>
             </div>
           </div>
         </div>
