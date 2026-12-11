@@ -7,6 +7,7 @@ const LINKEDIN_URL = "https://www.linkedin.com/in/zeeshan-anjum-46779a378";
 const PORTFOLIO_URL = "https://zsn25.github.io";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
+import { AI_ENABLED } from "@/config";
 
 function App() {
   const Router = useRouter();
@@ -86,7 +87,8 @@ function App() {
             </div>
           </div>
 
-          {/* AI Features Section */}
+          {/* AI Features Section, only when the AI service is configured */}
+          {AI_ENABLED && (
           <div className="mt-24 bg-gradient-to-r from-purple-50 to-blue-50 rounded-2xl p-8">
             <div className="text-center mb-8">
               <div className="bg-gradient-to-r from-purple-600 to-blue-600 w-16 h-16 rounded-xl flex items-center justify-center mx-auto mb-4">
@@ -139,6 +141,7 @@ function App() {
               </button>
             </div>
           </div>
+          )}
         </div>
 
         {/* Tech Stack Section */}
