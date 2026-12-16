@@ -3,9 +3,30 @@ import React from 'react';
 import { ArrowLeft, Brain, Shapes, Layout, Type, Sparkles } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import AITools from '../../component/AITools';
+import { AI_ENABLED } from '@/config';
 
 export default function AIToolsPage() {
   const router = useRouter();
+
+  if (!AI_ENABLED) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white p-8 rounded-xl shadow-lg text-center">
+          <Brain className="h-10 w-10 text-purple-600 mx-auto mb-4" />
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">AI tools are not available here</h1>
+          <p className="text-gray-600 mb-6">
+            This copy of DrawSync runs without its optional AI service. The whiteboard works as usual.
+          </p>
+          <button
+            onClick={() => router.push("/room")}
+            className="bg-blue-600 text-white px-6 py-2 rounded-lg font-medium hover:bg-blue-700 transition-colors"
+          >
+            Go to the drawing rooms
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">

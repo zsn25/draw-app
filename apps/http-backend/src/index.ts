@@ -1,23 +1,25 @@
 import express from "express";
 import { signToken } from "@repo/backend-common/auth"
-import {CreateUserSchema,SigninSchema,CreateRoomSchema} from "@repo/common/types"
+import {CreateUserSchema,SigninSchema,CreateRoomSchema,firstIssue} from "@repo/common/types"
 import {prismaClient} from "@repo/db/client"
 import { parse } from "path";
 import { Middleware } from "./middleware";
 import cors from "cors";
 import bcrypt from "bcrypt";
 const app = express();
-app.use(cors())
+
+// CORS_ORIGIN limits which sites may call the API (comma-separated, e.g. the deployed
+// frontend's address). Unset, any origin is allowed, which is fine locally.
+const corsOrigins = process.env.CORS_ORIGIN?.split(",").map((o) => o.trim()).filter(Boolean);
+app.use(cors(corsOrigins?.length ? { origin: corsOrigins } : undefined))
 app.use(express.json());
 
 
 app.post("/signup",async(req,res)=>{
     const parsedData = CreateUserSchema.safeParse(req.body)
-    console.log(parsedData.error);
     if(!parsedData.success){
-        console.log(parsedData.error);
-         res.json({
-            message:"Incorrect Input"
+        res.status(400).json({
+            message: firstIssue(parsedData.error)
         })
         return ;
     }
@@ -37,8 +39,8 @@ app.post("/signup",async(req,res)=>{
             userId : user.id
         })
     } catch (e) {
-        res.status(411).json({
-            message:"User Already Exist with this username"
+        res.status(409).json({
+            message:"An account with this email already exists"
         })
     }
 })
@@ -46,8 +48,8 @@ app.post("/signup",async(req,res)=>{
 app.post("/signin",async(req,res)=>{
     const parsedData = SigninSchema.safeParse(req.body);
     if(!parsedData.success){
-        res.json({
-            message:"Invalid SignIn detail"
+        res.status(400).json({
+            message: firstIssue(parsedData.error)
         })
         return ;
     }
@@ -58,16 +60,12 @@ app.post("/signin",async(req,res)=>{
             email:email,
         }
     })
-    if(!user){
-        res.status(403).json({
-            message:"Not Authorized"
-        })
-        return 
-    }
-    const comparepassword = await bcrypt.compare(password,user.password);
-    if(!comparepassword){
-        res.status(403).json({
-            message:"Not Authorized,....."
+    // The same answer for an unknown email and a wrong password, so the API doesn't
+    // reveal which emails have accounts.
+    const passwordMatches = user ? await bcrypt.compare(password, user.password) : false;
+    if(!user || !passwordMatches){
+        res.status(401).json({
+            message:"Incorrect email or password"
         })
         return
     }
@@ -81,9 +79,8 @@ app.post("/signin",async(req,res)=>{
 app.post("/room",Middleware,async(req,res)=>{
     const parsedData = CreateRoomSchema.safeParse(req.body); 
     if(!parsedData.success){
-        console.log(parsedData.error);
-        res.json({  
-            Message:"invalid input"
+        res.status(400).json({
+            message: firstIssue(parsedData.error)
         })
         return ;
     }
@@ -100,8 +97,8 @@ app.post("/room",Middleware,async(req,res)=>{
             roomId :room.id 
         })
     } catch (error) {
-        res.status(411).json({
-            message:"this room is already exist"
+        res.status(409).json({
+            message:"A room with this name already exists"
         })
     }
 })
@@ -151,5 +148,13 @@ app.get("/room/:slug", async (req, res) => {
         roomId: room?.id
     })
 })
-app.listen(3002, '0.0.0.0');
+app.get("/health", (_req, res) => {
+    res.json({ status: "ok" });
+});
+
+// Hosting platforms set PORT; 3002 is the local default the frontend expects.
+const PORT = Number(process.env.PORT) || 3002;
+app.listen(PORT, '0.0.0.0', () => {
+    console.log(`HTTP API is listening on port ${PORT}`);
+});
 

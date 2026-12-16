@@ -1,7 +1,8 @@
 import { createHmac, randomBytes } from "node:crypto";
 
-export const API = "http://localhost:3002";
-export const WS = "ws://localhost:8081";
+// Point these at a deployment to test it (see PW_BASE_URL in playwright.config.ts).
+export const API = (process.env.TEST_HTTP_URL ?? "http://localhost:3002").replace(/\/+$/, "");
+export const WS = (process.env.TEST_WS_URL ?? "ws://localhost:8081").replace(/\/+$/, "");
 
 export async function post(path: string, body: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(API + path, {
@@ -17,14 +18,13 @@ export async function post(path: string, body: unknown, headers: Record<string, 
 
 /** Creates a fresh account and returns its credentials and a signed-in token. */
 export async function newUser() {
-    // Within the app's limits: email at most 20 characters, password 8-20 with
-    // an uppercase letter, a lowercase letter and a symbol.
+    // A realistic, longer-than-20-character address; the password needs an uppercase
+    // letter, a lowercase letter and a symbol.
     const id = randomBytes(4).toString("hex");
-    const email = `t${id}@test.io`;
+    const email = `drawsync.tester.${id}@example.com`;
     const password = `Pw!${randomBytes(6).toString("hex")}`;
     const signup = await post("/signup", { email, password, name: `Tester ${id}` });
-    // The API answers invalid input with status 200 and no userId, so check the body.
-    if (!signup.json?.userId) throw new Error(`signup failed: ${signup.status} ${signup.text}`);
+    if (signup.status !== 200 || !signup.json?.userId) throw new Error(`signup failed: ${signup.status} ${signup.text}`);
     const signin = await post("/signin", { email, password });
     const token: string = signin.json?.token;
     if (!token) throw new Error(`signin failed: ${signin.status} ${signin.text}`);
@@ -34,7 +34,7 @@ export async function newUser() {
 
 export async function newRoom(token: string) {
     const r = await post("/room", { name: `room-${randomBytes(6).toString("hex")}` }, { Authorization: `Bearer ${token}` });
-    if (!r.json?.roomId) throw new Error(`room creation failed: ${r.status} ${r.text}`);
+    if (r.status !== 200 || !r.json?.roomId) throw new Error(`room creation failed: ${r.status} ${r.text}`);
     return String(r.json.roomId);
 }
 

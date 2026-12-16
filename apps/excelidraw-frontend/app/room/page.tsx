@@ -1,6 +1,6 @@
 "use client"
 import React, { useState } from 'react';
-import { getBackendUrl, getExileUrl } from '@/config';
+import { AI_ENABLED, getBackendUrl, getCanvasPath } from '@/config';
 import  {useRouter}from 'next/navigation';
 import { PenLine, Brain, Sparkles } from 'lucide-react';
 import axios from 'axios';
@@ -18,7 +18,6 @@ function Home() {
           alert("You are not authenticated. Please sign in.");
           return;
         }
-        console.log(token);
         const res = await axios.post(
           `${getBackendUrl()}/room`,
           { name: name }, 
@@ -38,7 +37,7 @@ function Home() {
           localStorage.setItem('userName', userName.trim());
         }
         
-        Router.push(`${getExileUrl()}/${roomId}`);
+        Router.push(getCanvasPath(roomId));
       } catch (error: unknown) {
         const errorMessage = error instanceof Error ? error.message : "Something went wrong";
         alert(`Error: ${errorMessage}`);
@@ -62,7 +61,7 @@ function Home() {
           localStorage.setItem('userName', userName.trim());
         }
         
-        Router.push(`${getExileUrl()}/${slug}`);
+        Router.push(getCanvasPath(slug));
     }catch(error: unknown){
       const errorMessage = error instanceof Error ? error.message : "Something went wrong";
       alert(`Error: ${errorMessage}`);
@@ -86,6 +85,7 @@ function Home() {
         </div>
 
         {/* AI Tools Navigation */}
+        {AI_ENABLED && (
         <div className="text-center mb-6">
           <button
             onClick={() => Router.push("/ai-tools")}
@@ -96,6 +96,7 @@ function Home() {
             Try AI Tools
           </button>
         </div>
+        )}
 
         <div className="mt-8 space-y-6">
             <input type="text" id="userName"

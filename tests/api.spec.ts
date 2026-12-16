@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { API, connect, newRoom, newUser, oldSecretToken, post, savedShapes, sleep } from "./helpers";
+import { API, WS, connect, newRoom, newUser, oldSecretToken, post, savedShapes, sleep } from "./helpers";
 
 const shape = (id: string) => ({ id, type: "rect", x: 10, y: 10, width: 40, height: 30 });
 
@@ -13,11 +13,45 @@ test.describe("HTTP API", () => {
         expect(Number(await newRoom(user.token))).toBeGreaterThan(0);
     });
 
-    test("wrong password is rejected", async () => {
+    test("a wrong password and an unknown email get the same 401", async () => {
         const user = await newUser();
-        const r = await post("/signin", { email: user.email, password: user.password.slice(0, -1) + "Z" });
-        expect(r.status).toBe(403);
-        expect(r.json?.token).toBeUndefined();
+        const wrongPassword = await post("/signin", { email: user.email, password: user.password.slice(0, -1) + "Z" });
+        const unknownEmail = await post("/signin", { email: "nobody." + user.email, password: user.password });
+        for (const r of [wrongPassword, unknownEmail]) {
+            expect(r.status).toBe(401);
+            expect(r.json).toEqual({ message: "Incorrect email or password" });
+        }
+    });
+
+    test("invalid input gets a 400 with a message", async () => {
+        const cases: [string, object, RegExp][] = [
+            ["/signup", { email: "not-an-email", password: "Pw!abcdefgh", name: "Tester" }, /valid email/],
+            ["/signup", { email: "ok.address@example.com", password: "short", name: "Tester" }, /at least 8/],
+            ["/signup", { email: "ok.address@example.com", password: "nouppercase!1", name: "Tester" }, /uppercase/],
+            ["/signin", { email: "", password: "x" }, /valid email/],
+        ];
+        for (const [path, body, message] of cases) {
+            const r = await post(path, body);
+            expect(r.status, `${path} ${JSON.stringify(body)}`).toBe(400);
+            expect(r.json?.message).toMatch(message);
+        }
+        const user = await newUser();
+        const room = await post("/room", { name: "ab" }, { Authorization: `Bearer ${user.token}` });
+        expect(room.status).toBe(400);
+        expect(room.json?.message).toMatch(/at least 3/);
+    });
+
+    test("signing up twice with one email gets a 409", async () => {
+        const user = await newUser();
+        const again = await post("/signup", { email: user.email, password: user.password, name: "Someone Else" });
+        expect(again.status).toBe(409);
+    });
+
+    test("both servers answer a health check", async () => {
+        expect(await (await fetch(`${API}/health`)).json()).toEqual({ status: "ok" });
+        const ws = await fetch(WS.replace(/^ws/, "http") + "/health");
+        expect(ws.status).toBe(200);
+        expect(await ws.text()).toBe("ok");
     });
 
     test("bad tokens get a clean 401", async () => {

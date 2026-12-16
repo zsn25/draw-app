@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
-import { newUser, savedShapes } from "./helpers";
+import { newRoom, newUser, oldSecretToken, savedShapes } from "./helpers";
 
 /** Closes the welcome dialog and quick tips, then waits for the live connection. */
 async function openBoard(page: Page) {
@@ -77,4 +77,27 @@ test("a shape syncs live to a second tab and stays in place after a reload", asy
     await openBoard(page);
     await expect.poll(() => inkIn(page, leftEdge)).toBeGreaterThan(0);
     expect(await inkIn(page, inside)).toBe(0);
+});
+
+test("a rejected login is sent to sign in and comes back to the board", async ({ page }) => {
+    const user = await newUser();
+    const roomId = await newRoom(user.token);
+
+    // A login the server no longer accepts, like one signed with the old secret.
+    await page.goto("/");
+    await page.evaluate((token) => localStorage.setItem("authToken", token), oldSecretToken(user.userId));
+    await page.goto(`/canvas/${roomId}`);
+
+    await page.waitForURL((url) => url.pathname === "/signin");
+    const url = new URL(page.url());
+    expect(url.searchParams.get("next")).toBe(`/canvas/${roomId}`);
+    expect(url.searchParams.get("expired")).toBe("1");
+    await expect(page.getByRole("status")).toHaveText("Your session has ended. Please sign in again.");
+    expect(await page.evaluate(() => localStorage.getItem("authToken"))).toBeNull();
+
+    await page.getByPlaceholder("you@example.com").fill(user.email);
+    await page.getByPlaceholder("••••••••").fill(user.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL(`**/canvas/${roomId}`);
+    await openBoard(page);
 });

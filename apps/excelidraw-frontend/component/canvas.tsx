@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { IconButton } from "./IconButton";
 import { Circle, Pencil, RectangleHorizontalIcon, Eraser, Users, Settings, Download, Undo2, Redo2, Palette, X, Minus, Brain, Sparkles, Upload, Shapes, Layout, Type, Wand2, Download as DownloadIcon, Copy, Trash2, Layers, Eye, EyeOff, Droplets, Pipette, PenLine } from "lucide-react";
 import { Game } from "@/draw/Game";
-import { getMLBackendUrl } from "@/config";
+import { AI_ENABLED, getMLBackendUrl } from "@/config";
 import { DrawingIndicator } from "./DrawingIndicator";
 
 
@@ -638,7 +638,7 @@ export function Canvas({
                             <Users size={14} />
                             <span>{participantCount}</span>
                         </div>
-                        <button
+                        {AI_ENABLED && <button
                             onClick={() => setShowAIPanel(!showAIPanel)}
                             className={`p-1.5 rounded transition-all duration-200 ${
                                 showAIPanel 
@@ -648,7 +648,7 @@ export function Canvas({
                             title="AI Tools"
                         >
                             <Brain size={16} />
-                        </button>
+                        </button>}
                         <button
                             onClick={() => setShowQuickTips(!showQuickTips)}
                             className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-all duration-200"
@@ -1035,7 +1035,7 @@ export function Canvas({
                             <p>• <strong>Pinch to zoom</strong>, <strong>two-finger pan</strong></p>
                             <p>• <strong>Tap text tool</strong>, then tap canvas to type</p>
                             <p>• <strong>Tap color palette</strong> for styling options</p>
-                            <p>• <strong>Tap AI button</strong> for smart features</p>
+                            {AI_ENABLED && <p>• <strong>Tap AI button</strong> for smart features</p>}
                         </div>
                     </div>
                 )}
@@ -1071,7 +1071,7 @@ export function Canvas({
                                         <p className="text-xs text-gray-500">Draw together with friends</p>
                                     </div>
                                 </div>
-                                <div className="flex items-center space-x-3">
+                                {AI_ENABLED && <div className="flex items-center space-x-3">
                                     <div className="w-8 h-8 bg-purple-100 rounded-lg flex items-center justify-center">
                                         <Brain className="w-4 h-4 text-purple-600" />
                                     </div>
@@ -1079,7 +1079,7 @@ export function Canvas({
                                         <h3 className="text-sm font-medium text-gray-900">AI Features</h3>
                                         <p className="text-xs text-gray-500">Smart shape recognition and more</p>
                                     </div>
-                                </div>
+                                </div>}
                             </div>
                             
                             <button

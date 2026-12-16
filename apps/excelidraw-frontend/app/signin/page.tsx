@@ -1,15 +1,28 @@
 "use client";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { PenTool, Mail, Lock } from "lucide-react";
 import { getBackendUrl } from "@/config";
 import axios from "axios";
 import { useRouter } from "next/navigation";
 
+/** Where to go after signing in: the ?next= path if it is a path on this site, else the rooms page. */
+function nextPath() {
+  const next = new URLSearchParams(window.location.search).get("next");
+  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/room";
+}
+
 function SignIn() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const router = useRouter(); 
+  const [notice, setNotice] = useState<string | null>(null);
+  const router = useRouter();
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("expired")) {
+      setNotice("Your session has ended. Please sign in again.");
+    }
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -20,16 +33,18 @@ function SignIn() {
         email,
         password,
       });
-      const token = res.data.token; // Extract token from response
-      localStorage.setItem("authToken", token);
+      const token = res.data.token;
       if (!token) {
         throw new Error("Token not received from server.");
       }
-  
+      localStorage.setItem("authToken", token);
+
       alert("You are successfully signed in!");
-      router.push(`/room`);
+      router.push(nextPath());
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Something went wrong";
+      const errorMessage = axios.isAxiosError(error)
+        ? error.response?.data?.message ?? error.message
+        : error instanceof Error ? error.message : "Something went wrong";
       alert(`Error: ${errorMessage}`);
     } finally {
       setLoading(false);
@@ -55,6 +70,11 @@ function SignIn() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
+          {notice && (
+            <p role="status" className="mb-6 rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-800">
+              {notice}
+            </p>
+          )}
           <form className="space-y-6" onSubmit={handleSubmit}>
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-700">

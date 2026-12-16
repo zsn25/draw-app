@@ -1,15 +1,29 @@
+import { createServer } from "node:http";
 import {WebSocketServer, WebSocket} from "ws";
 import { verifyToken } from "@repo/backend-common/auth"
 import {prismaClient} from "@repo/db/client"
-const wss  = new WebSocketServer({port:8081, host: '0.0.0.0'});
 
-// Add better error handling
+// Hosting platforms set PORT; 8081 is the local default the frontend expects.
+const PORT = Number(process.env.PORT) || 8081;
+
+// Plain HTTP requests get a health check (for hosting platforms) or a hint to use WebSockets.
+const server = createServer((req, res) => {
+    if (req.url === "/health") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("ok");
+        return;
+    }
+    res.writeHead(426, { "Content-Type": "text/plain" });
+    res.end("This is the DrawSync WebSocket server. Connect with a WebSocket client.");
+});
+const wss = new WebSocketServer({ server });
+
 wss.on("error", (error) => {
     console.error("WebSocket server error:", error);
 });
 
-wss.on("listening", () => {
-    console.log("WebSocket server is listening on port 8081");
+server.listen(PORT, "0.0.0.0", () => {
+    console.log(`WebSocket server is listening on port ${PORT}`);
 });
 
 interface user {

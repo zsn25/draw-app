@@ -2,6 +2,11 @@ import { defineConfig, devices } from "@playwright/test";
 
 const CI = !!process.env.CI;
 
+// To test servers that are already running elsewhere (for example a deployment), set
+// PW_BASE_URL to the frontend and TEST_HTTP_URL / TEST_WS_URL to the backends.
+// No local servers are started then.
+const EXTERNAL = process.env.PW_BASE_URL;
+
 // Locally the servers start in dev mode, or the ones you already have running are reused.
 // In CI they run from production builds (`pnpm build` first).
 const server = (app: string, port: number) => ({
@@ -21,7 +26,7 @@ export default defineConfig({
     retries: CI ? 1 : 0,
     reporter: CI ? [["list"], ["github"], ["html", { open: "never" }]] : "list",
     use: {
-        baseURL: "http://localhost:3001",
+        baseURL: EXTERNAL ?? "http://localhost:3001",
         trace: "retain-on-failure",
     },
     projects: [
@@ -33,9 +38,11 @@ export default defineConfig({
             use: { ...devices["Desktop Chrome"], channel: process.env.PW_CHANNEL || undefined },
         },
     ],
-    webServer: [
-        server("http-backend", 3002),
-        server("ws-backend", 8081),
-        server("excelidraw-frontend", 3001),
-    ],
+    webServer: EXTERNAL
+        ? undefined
+        : [
+              server("http-backend", 3002),
+              server("ws-backend", 8081),
+              server("excelidraw-frontend", 3001),
+          ],
 });
