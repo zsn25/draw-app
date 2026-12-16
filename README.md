@@ -125,6 +125,7 @@ The three servers are configured only through environment variables, so they can
 - The `NEXT_PUBLIC_*` variables are built into the frontend, so set them **before** building, and rebuild after changing them.
 - Create the database tables once with `pnpm exec prisma migrate deploy` in `packages/db`, with `DATABASE_URL` pointing at the hosted database. Run it again after pulling new migrations.
 - Both backends answer `GET /health` for the host's health checks.
+- On [Render](https://render.com), [`render.yaml`](render.yaml) creates both backends at once: in the dashboard choose **New → Blueprint** and pick this repository. It generates one shared `JWT_SECRET` and asks for `DATABASE_URL` and `CORS_ORIGIN`. Free Render services sleep when idle, so the first request after a pause can take up to a minute.
 - To run the test suite against a deployment, set `PW_BASE_URL` to the frontend, `TEST_HTTP_URL` to the API and `TEST_WS_URL` to the WebSocket server, then run `pnpm test`. No local servers are started then. The tests create accounts and rooms.
 
 ## Tests

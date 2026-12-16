@@ -1,0 +1,45 @@
+﻿# Render Blueprint for DrawSync's two backends.
+# Apply it from the Render dashboard: New > Blueprint > pick this repository.
+# Render asks for the values marked `sync: false` when the Blueprint is created.
+# The frontend is hosted on Vercel; see "Deploying" in the README.
+
+envVarGroups:
+  - name: drawsync-shared
+    envVars:
+      # Both backends must use the same secret, so it lives in one shared group.
+      - key: JWT_SECRET
+        generateValue: true
+      - key: NODE_VERSION
+        value: "22"
+
+services:
+  - type: web
+    name: drawsync-http
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @repo/db exec prisma generate && pnpm --filter http-backend build
+    startCommand: pnpm --filter http-backend start
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: drawsync-shared
+      - key: DATABASE_URL
+        sync: false
+      # The frontend's address, e.g. https://drawsync.vercel.app
+      - key: CORS_ORIGIN
+        sync: false
+
+  - type: web
+    name: drawsync-ws
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: pnpm install --frozen-lockfile && pnpm --filter @repo/db exec prisma generate && pnpm --filter ws-backend build
+    startCommand: pnpm --filter ws-backend start
+    healthCheckPath: /health
+    envVars:
+      - fromGroup: drawsync-shared
+      - key: DATABASE_URL
+        sync: false
