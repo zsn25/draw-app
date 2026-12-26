@@ -1,16 +1,25 @@
 "use client"
 import axios from 'axios';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { PenTool, Mail, Lock, User } from 'lucide-react';
 import { getBackendUrl } from '@/config';
 import { useRouter } from 'next/navigation';
+import { nextPath } from '@/lib/nextPath';
 
 function Home() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
+  const [signinLink, setSigninLink] = useState('/signin');
+
   const router = useRouter();
+
+  // Keep the page to continue to after signing in, such as a shared board.
+  useEffect(() => {
+    const next = nextPath(window.location.search);
+    if (next) setSigninLink(`/signin?next=${encodeURIComponent(next)}`);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -25,7 +34,7 @@ function Home() {
         throw new Error(res.data.message ?? "Sign-up failed.");
       }
       alert("You are successfully signed up!");
-      router.push(`/signin`);
+      router.push(signinLink);
     } catch (error: unknown) {
       const errorMessage = axios.isAxiosError(error)
         ? error.response?.data?.message ?? error.message
@@ -44,7 +53,7 @@ function Home() {
         </h2>
         <p className="mt-2 text-center text-sm text-gray-600">
           Already have an account?{' '}
-          <a href="/signin" className="font-medium text-blue-600 hover:text-blue-500">
+          <a href={signinLink} className="font-medium text-blue-600 hover:text-blue-500">
             Sign in
           </a>
         </p>

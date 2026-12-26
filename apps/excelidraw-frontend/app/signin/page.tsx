@@ -4,21 +4,20 @@ import { PenTool, Mail, Lock } from "lucide-react";
 import { getBackendUrl } from "@/config";
 import axios from "axios";
 import { useRouter } from "next/navigation";
-
-/** Where to go after signing in: the ?next= path if it is a path on this site, else the rooms page. */
-function nextPath() {
-  const next = new URLSearchParams(window.location.search).get("next");
-  return next && next.startsWith("/") && !next.startsWith("//") ? next : "/room";
-}
+import { nextPath } from "@/lib/nextPath";
 
 function SignIn() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [signupLink, setSignupLink] = useState("/signup");
   const router = useRouter();
 
   useEffect(() => {
+    // Someone new who followed a board link still gets to that board after signing up.
+    const next = nextPath(window.location.search);
+    if (next) setSignupLink(`/signup?next=${encodeURIComponent(next)}`);
     if (new URLSearchParams(window.location.search).get("expired")) {
       setNotice("Your session has ended. Please sign in again.");
     }
@@ -40,7 +39,7 @@ function SignIn() {
       localStorage.setItem("authToken", token);
 
       alert("You are successfully signed in!");
-      router.push(nextPath());
+      router.push(nextPath(window.location.search) ?? "/room");
     } catch (error: unknown) {
       const errorMessage = axios.isAxiosError(error)
         ? error.response?.data?.message ?? error.message
@@ -62,7 +61,7 @@ function SignIn() {
         </h2>
         <p className="mt-2 text-center text-sm text-gray-600">
           Or{" "}
-          <a href="/signup" className="font-medium text-blue-600 hover:text-blue-500">
+          <a href={signupLink} className="font-medium text-blue-600 hover:text-blue-500">
             create a new account
           </a>
         </p>

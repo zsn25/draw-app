@@ -11,6 +11,7 @@ A real-time collaborative whiteboard. Everyone in a room draws on the same board
 - **Drawing tools**: rectangles, circles, freehand pencil and text. Move, resize, erase, undo and redo.
 - **Infinite canvas**: pan and zoom. Shapes are stored in world coordinates, so they keep their place at any screen size.
 - **Accounts and rooms**: sign up, sign in with JWT, create a room or join one by its ID.
+- **Share links**: the Share button copies the board's link. Someone new can sign up from it and land on that board. Boards aren't private: anyone with an account can open one by its ID.
 
 ## How it works
 
@@ -150,7 +151,8 @@ To use a browser you already have instead of downloading one, set `PW_CHANNEL=ms
   - the backends refusing a weak `JWT_SECRET`.
 - **Browser tests** (`tests/board.spec.ts`):
   - sign in, create a room, draw a rectangle, check it appears live in a second tab, then reload and check it is drawn again in the same place;
-  - with a login the server rejects, check the board sends the user to sign in, even if the server's close signal is lost, and back to the board afterwards.
+  - with a login the server rejects, check the board sends the user to sign in, even if the server's close signal is lost, and back to the board afterwards;
+  - copy a board's link with the Share button, including when the browser blocks copying, and follow one as someone new through sign-up to the board.
 
 Every push to `main` and every pull request runs the build and all tests on Node 22 and 26 in [GitHub Actions](.github/workflows/ci.yml), against PostgreSQL started from `docker-compose.yml`.
 
@@ -158,7 +160,7 @@ Every push to `main` and every pull request runs the build and all tests on Node
 
 - Token expiry and sign-out
 - Live deployment
-- Live cursors and shareable room links
+- Live cursors
 
 ## Author
 
