@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
+import { nextPath } from "../apps/excelidraw-frontend/lib/nextPath";
 import { newRoom, newUser, oldSecretToken, savedShapes } from "./helpers";
 
 /** Closes the welcome dialog and quick tips, then waits for the live connection. */
@@ -77,6 +78,81 @@ test("a shape syncs live to a second tab and stays in place after a reload", asy
     await openBoard(page);
     await expect.poll(() => inkIn(page, leftEdge)).toBeGreaterThan(0);
     expect(await inkIn(page, inside)).toBe(0);
+});
+
+/** Opens a new room's board, signed in as a new user. */
+async function openNewBoard(page: Page) {
+    const user = await newUser();
+    const roomId = await newRoom(user.token);
+    await page.goto("/");
+    await page.evaluate((token) => localStorage.setItem("authToken", token), user.token);
+    await page.goto(`/canvas/${roomId}`);
+    await openBoard(page);
+}
+
+test("the Share button copies the board's link", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openNewBoard(page);
+
+    await page.getByRole("button", { name: "Share" }).click();
+    await expect(page.getByRole("button", { name: "Link copied" })).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("Board link copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());
+    await expect(page.getByRole("button", { name: "Share" })).toBeVisible();
+});
+
+test("if copying is blocked, the link is shown to copy by hand", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.addInitScript(() => {
+        navigator.clipboard.writeText = () => Promise.reject(new Error("blocked"));
+    });
+    await openNewBoard(page);
+
+    await page.getByRole("button", { name: "Share" }).click();
+    const link = page.getByRole("textbox", { name: "Board link" });
+    await expect(link).toHaveValue(page.url());
+    await expect(page.getByRole("button", { name: "Link copied" })).toBeHidden();
+
+    // It is selected, and the board's own Ctrl+C (copy shapes) doesn't get in the way.
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());
+
+    await page.keyboard.press("Escape");
+    await expect(link).toBeHidden();
+});
+
+test("someone new who opens a board link gets to the board after signing up", async ({ page }) => {
+    const owner = await newUser();
+    const board = `/canvas/${await newRoom(owner.token)}`;
+    const id = randomBytes(4).toString("hex");
+    const email = `drawsync.tester.${id}@example.com`;
+    const password = `Pw!${randomBytes(6).toString("hex")}`;
+
+    await page.goto(board);
+    await page.waitForURL((url) => url.pathname === "/signin");
+    await page.getByRole("link", { name: "create a new account" }).click();
+    await page.waitForURL((url) => url.pathname === "/signup");
+    await page.getByPlaceholder("Enter your name").fill(`Tester ${id}`);
+    await page.getByPlaceholder("you@example.com").fill(email);
+    await page.getByPlaceholder("••••••••").fill(password);
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Create account" }).click();
+
+    await page.waitForURL((url) => url.pathname === "/signin");
+    await page.getByPlaceholder("you@example.com").fill(email);
+    await page.getByPlaceholder("••••••••").fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL(`**${board}`);
+    await openBoard(page);
+});
+
+test("signing in only continues to pages on this site", () => {
+    const next = (value: string) => nextPath(`?next=${encodeURIComponent(value)}`);
+    expect(next("/canvas/12")).toBe("/canvas/12");
+    expect(nextPath("")).toBeNull();
+    for (const bad of ["https://evil.example", "//evil.example", "/\\evil.example", "/\t/evil.example", "/.//evil.example", "javascript:alert(1)"]) {
+        expect(next(bad), bad).toBeNull();
+    }
 });
 
 test("a rejected login is noticed even if the connection never closes", async ({ page }) => {

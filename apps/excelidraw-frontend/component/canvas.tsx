@@ -5,6 +5,7 @@ import { Circle, Pencil, RectangleHorizontalIcon, Eraser, Users, Settings, Downl
 import { Game } from "@/draw/Game";
 import { AI_ENABLED, getMLBackendUrl } from "@/config";
 import { DrawingIndicator } from "./DrawingIndicator";
+import { ShareButton } from "./ShareButton";
 
 
 export type Tool = "circle" | "rect" | "line" | "erase" | "pencil" | "text" | "colorpicker";
@@ -638,6 +639,7 @@ export function Canvas({
                             <Users size={14} />
                             <span>{participantCount}</span>
                         </div>
+                        <ShareButton roomId={roomId} />
                         {AI_ENABLED && <button
                             onClick={() => setShowAIPanel(!showAIPanel)}
                             className={`p-1.5 rounded transition-all duration-200 ${
