@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { createServer, type AddressInfo } from "node:net";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { API, WS, connect, newRoom, newUser, oldSecretToken, post, savedShapes, sleep, tokenSignedWith } from "./helpers";
+import { API, WS, WS_IS_LOCAL, connect, newRoom, newUser, oldSecretToken, post, savedShapes, sleep, tokenSignedWith } from "./helpers";
 
 const root = path.resolve(__dirname, "..");
 const tsx = createRequire(path.join(root, "package.json")).resolve("tsx/cli");
@@ -98,13 +98,25 @@ test.describe("HTTP API", () => {
 });
 
 test.describe("WebSocket server", () => {
-    test("connections without a valid token are told why and closed with 1008", async () => {
+    test("connections without a valid token are refused and told why", async () => {
         const user = await newUser();
+        const roomId = await newRoom(user.token);
         for (const token of [null, "garbage", oldSecretToken(user.userId)]) {
             const c = connect(token);
-            expect(await Promise.race([c.closed, sleep(5000).then(() => "still open")])).toBe(1008);
-            // Hosting proxies can lose the close code, so the reason is also sent as a message.
+            await c.opened;
+            c.send({ type: "join_room", roomId });
+            await expect.poll(() => c.messages.length).toBeGreaterThan(0);
+
+            // The close code can get lost between a deployed server and the client, so it is
+            // only checked locally. The board relies on the message.
+            if (WS_IS_LOCAL) {
+                expect(await Promise.race([c.closed, sleep(5000).then(() => "still open")])).toBe(1008);
+            } else {
+                await sleep(1000);
+            }
+            // Nothing else: the attempt to join the room got no answer.
             expect(c.messages).toEqual([{ type: "unauthorized", message: "Please sign in again" }]);
+            c.ws.close();
         }
     });
 

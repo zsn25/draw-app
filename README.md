@@ -150,7 +150,7 @@ To use a browser you already have instead of downloading one, set `PW_CHANNEL=ms
   - the backends refusing a weak `JWT_SECRET`.
 - **Browser tests** (`tests/board.spec.ts`):
   - sign in, create a room, draw a rectangle, check it appears live in a second tab, then reload and check it is drawn again in the same place;
-  - with a login the server rejects, check the board sends the user to sign in, even if the host loses the close signal, and back to the board afterwards.
+  - with a login the server rejects, check the board sends the user to sign in, even if the server's close signal is lost, and back to the board afterwards.
 
 Every push to `main` and every pull request runs the build and all tests on Node 22 and 26 in [GitHub Actions](.github/workflows/ci.yml), against PostgreSQL started from `docker-compose.yml`.
 

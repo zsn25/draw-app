@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 // Point these at a deployment to test it (see PW_BASE_URL in playwright.config.ts).
 export const API = (process.env.TEST_HTTP_URL ?? "http://localhost:3002").replace(/\/+$/, "");
 export const WS = (process.env.TEST_WS_URL ?? "ws://localhost:8081").replace(/\/+$/, "");
+export const WS_IS_LOCAL = ["localhost", "127.0.0.1"].includes(new URL(WS).hostname);
 
 export async function post(path: string, body: unknown, headers: Record<string, string> = {}) {
     const res = await fetch(API + path, {

@@ -80,7 +80,7 @@ test("a shape syncs live to a second tab and stays in place after a reload", asy
 });
 
 test("a rejected login is noticed even if the connection never closes", async ({ page }) => {
-    // Imitates a hosting proxy that passes the server's message on but loses the close.
+    // Imitates the live site, where the server's message arrives but its close can get lost.
     await page.routeWebSocket(/token=/, (ws) => {
         ws.send(JSON.stringify({ type: "unauthorized", message: "Please sign in again" }));
     });
