@@ -6,6 +6,7 @@ import { Game } from "@/draw/Game";
 import { AI_ENABLED, getMLBackendUrl } from "@/config";
 import { DrawingIndicator } from "./DrawingIndicator";
 import { ShareButton } from "./ShareButton";
+import { LiveCursors } from "./LiveCursors";
 
 
 export type Tool = "circle" | "rect" | "line" | "erase" | "pencil" | "text" | "colorpicker";
@@ -676,6 +677,9 @@ export function Canvas({
                         WebkitTouchCallout: 'none'
                     }}
                 />
+
+                {/* Above the drawing, below the toolbars */}
+                <LiveCursors roomId={roomId} socket={socket} game={game} canvasRef={canvasRef} />
 
                 {/* Mobile Toolbar - Bottom */}
                 <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 bg-white/95 backdrop-blur-md rounded-2xl p-3 border border-gray-200/60 shadow-lg">

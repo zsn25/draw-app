@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import {WebSocketServer, WebSocket} from "ws";
 import { verifyToken } from "@repo/backend-common/auth"
@@ -32,7 +33,12 @@ interface user {
     userId:string,
     userName?:string,
     isDrawing?:boolean,
-    lastActivity?:number
+    lastActivity?:number,
+    // One cursor per connection, so the same person in two tabs has two
+    cursorId:string,
+    // The rooms it is showing in
+    cursorRooms:Set<string>,
+    accountName?:Promise<string>
 }
 const users : user[] = [];
 
@@ -53,6 +59,32 @@ function rejectLogin(ws: WebSocket) {
         ws.send(JSON.stringify({ type: "unauthorized", message: "Please sign in again" }));
         ws.close(1008, "Unauthorized");
     }, 500);
+}
+
+/** The name on the account, looked up once per connection. Clients can't choose it. */
+function accountName(user: user): Promise<string> {
+    user.accountName ??= prismaClient.user
+        .findUnique({ where: { id: user.userId }, select: { name: true } })
+        .then((found) => found?.name || "Someone")
+        .catch((error) => {
+            console.error("Error looking up a name for a cursor:", error);
+            return "Someone";
+        });
+    return user.accountName;
+}
+
+/** Passes a cursor position on to everyone else in the room. It is never saved. */
+function sendCursor(from: user, roomId: string, position: { name?: string; x: number | null; y: number | null }) {
+    const message = JSON.stringify({ type: "cursor", roomId, cursorId: from.cursorId, ...position });
+    users.forEach(u => {
+        if (u !== from && u.rooms.includes(roomId) && u.ws.readyState === WebSocket.OPEN) {
+            u.ws.send(message);
+        }
+    });
+}
+
+function hideCursor(user: user, roomId: string) {
+    if (user.cursorRooms.delete(roomId)) sendCursor(user, roomId, { x: null, y: null });
 }
 
 async function roomExists(roomId: unknown): Promise<boolean> {
@@ -77,7 +109,7 @@ wss.on("connection",function connection(ws,request){
             return null;
         }
         console.log("User authenticated:", verifiedUserId);
-        const newUser: user = { userId: verifiedUserId, rooms: [], ws };
+        const newUser: user = { userId: verifiedUserId, rooms: [], ws, cursorId: randomUUID(), cursorRooms: new Set() };
         users.push(newUser);
         return newUser;
     });
@@ -89,11 +121,30 @@ wss.on("connection",function connection(ws,request){
             const userId = user.userId;
 
             const parsedData = JSON.parse(data as unknown as string);
-            console.log("Received message:", parsedData.type, "from user:", userId);
+            // Cursors arrive many times a second, so they aren't logged
+            if (parsedData.type !== "cursor") {
+                console.log("Received message:", parsedData.type, "from user:", userId);
+            }
 
             // Room IDs arrive as strings or numbers; compare them as strings
             if (parsedData.roomId !== undefined) {
                 parsedData.roomId = String(parsedData.roomId);
+            }
+
+            // A position on the board, or x: null when the pointer has left it
+            if (parsedData.type === "cursor") {
+                const { roomId, x, y } = parsedData;
+                if (!user.rooms.includes(roomId)) return;
+                if (x === null) {
+                    hideCursor(user, roomId);
+                    return;
+                }
+                if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+                user.cursorRooms.add(roomId);
+                const name = await accountName(user);
+                // They may have left while the name was looked up
+                if (user.cursorRooms.has(roomId)) sendCursor(user, roomId, { name, x, y });
+                return;
             }
 
             if (ROOM_WRITE_TYPES.has(parsedData.type) && !user.rooms.includes(parsedData.roomId)) {
@@ -195,6 +246,7 @@ wss.on("connection",function connection(ws,request){
           
             if (parsedData.type === "leave_room") {
                 console.log("User leaving room:", parsedData.roomId);
+                hideCursor(user, parsedData.roomId);
                 user.rooms = user.rooms.filter(x => x !== parsedData.roomId);
                 
                 // Get only active users in this specific room
@@ -401,6 +453,7 @@ wss.on("connection",function connection(ws,request){
         if (!user) return;
         const userId = user.userId;
         console.log("WebSocket connection closed for user:", userId);
+        [...user.cursorRooms].forEach(roomId => hideCursor(user, roomId));
         if (users.includes(user)) {
             console.log(`User ${userId} was in rooms:`, user.rooms);
             

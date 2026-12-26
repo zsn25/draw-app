@@ -24,13 +24,14 @@ export async function newUser() {
     const id = randomBytes(4).toString("hex");
     const email = `drawsync.tester.${id}@example.com`;
     const password = `Pw!${randomBytes(6).toString("hex")}`;
-    const signup = await post("/signup", { email, password, name: `Tester ${id}` });
+    const name = `Tester ${id}`;
+    const signup = await post("/signup", { email, password, name });
     if (signup.status !== 200 || !signup.json?.userId) throw new Error(`signup failed: ${signup.status} ${signup.text}`);
     const signin = await post("/signin", { email, password });
     const token: string = signin.json?.token;
     if (!token) throw new Error(`signin failed: ${signin.status} ${signin.text}`);
     const userId: string = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString()).userId;
-    return { email, password, token, userId };
+    return { email, password, name, token, userId };
 }
 
 export async function newRoom(token: string) {

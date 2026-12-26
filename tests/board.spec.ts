@@ -80,15 +80,57 @@ test("a shape syncs live to a second tab and stays in place after a reload", asy
     expect(await inkIn(page, inside)).toBe(0);
 });
 
-/** Opens a new room's board, signed in as a new user. */
-async function openNewBoard(page: Page) {
+/** Opens a room's board (a new room by default), signed in as a new user. */
+async function openNewBoard(page: Page, existingRoom?: string) {
     const user = await newUser();
-    const roomId = await newRoom(user.token);
+    const roomId = existingRoom ?? (await newRoom(user.token));
     await page.goto("/");
     await page.evaluate((token) => localStorage.setItem("authToken", token), user.token);
     await page.goto(`/canvas/${roomId}`);
     await openBoard(page);
+    return { user, roomId };
 }
+
+test("other people's cursors show where they point, at any zoom", async ({ page, browser }) => {
+    test.setTimeout(60_000); // includes waiting for an idle cursor to go away
+    const { user, roomId } = await openNewBoard(page);
+    const otherContext = await browser.newContext();
+    const other = await otherContext.newPage();
+    await openNewBoard(other, roomId);
+
+    const box = (await page.locator("canvas").boundingBox())!;
+    const target = { x: box.x + box.width * 0.4, y: box.y + box.height * 0.6 };
+    await page.mouse.move(target.x - 100, target.y - 100);
+    await page.mouse.move(target.x, target.y, { steps: 5 });
+
+    // The arrow's tip is the top left corner of the cursor.
+    const cursor = other.getByTestId("cursor");
+    const distanceTo = async (x: number, y: number) => {
+        const at = await cursor.boundingBox();
+        return at ? Math.hypot(at.x - x, at.y - y) : Infinity;
+    };
+    await expect(cursor).toHaveText(user.name);
+    // The site-wide transition would make it trail behind the pointer.
+    await expect(cursor).toHaveCSS("transition-duration", "0s");
+    await expect.poll(() => distanceTo(target.x, target.y)).toBeLessThan(4);
+    await expect(page.getByTestId("cursor")).toHaveCount(0);
+
+    // Zooming in around the top left corner moves the point, and the cursor with it.
+    await other.mouse.move(box.x + 1, box.y + 1);
+    for (let i = 0; i < 3; i++) await other.mouse.wheel(0, -100);
+    const zoom = 1.1 ** 3;
+    await expect.poll(() => distanceTo(box.x + box.width * 0.4 * zoom, box.y + box.height * 0.6 * zoom)).toBeLessThan(5);
+
+    // It goes away when the pointer leaves the board.
+    await page.getByRole("button", { name: "Share" }).hover();
+    await expect(cursor).toHaveCount(0);
+
+    // And when someone stops moving for a while.
+    await page.mouse.move(target.x, target.y);
+    await expect(cursor).toHaveCount(1);
+    await expect(cursor).toHaveCount(0, { timeout: 13_000 });
+    await otherContext.close();
+});
 
 test("the Share button copies the board's link", async ({ page, context }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
