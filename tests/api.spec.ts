@@ -203,9 +203,9 @@ test.describe("WebSocket server", () => {
         // Someone who hasn't joined the room can't show a cursor in it.
         elsewhere.send({ type: "cursor", roomId, x: 1, y: 1 });
 
-        // Leaving takes the cursor away.
+        // Leaving takes the cursor away. A hosted server can take 10 seconds to notice.
         a.ws.close();
-        await expect.poll(() => cursors(b).length).toBe(2);
+        await expect.poll(() => cursors(b).length, { timeout: 15_000 }).toBe(2);
         expect(cursors(b)[1]).toEqual({ type: "cursor", roomId, cursorId: cursor.cursorId, x: null, y: null });
 
         expect(cursors(a)).toEqual([]);

@@ -98,16 +98,20 @@ test("other people's cursors show where they point, at any zoom", async ({ page,
     const other = await otherContext.newPage();
     await openNewBoard(other, roomId);
 
-    const box = (await page.locator("canvas").boundingBox())!;
-    const target = { x: box.x + box.width * 0.4, y: box.y + box.height * 0.6 };
-    await page.mouse.move(target.x - 100, target.y - 100);
-    await page.mouse.move(target.x, target.y, { steps: 5 });
+    // Positions are measured from each page's own canvas, and hover() waits for it to stop
+    // moving: the page slides into place as it opens.
+    const canvas = page.locator("canvas");
+    const size = (await canvas.boundingBox())!;
+    const target = { x: Math.round(size.width * 0.4), y: Math.round(size.height * 0.6) };
+    await canvas.hover({ position: { x: target.x - 100, y: target.y - 100 } });
+    await canvas.hover({ position: target });
 
     // The arrow's tip is the top left corner of the cursor.
     const cursor = other.getByTestId("cursor");
+    const view = other.locator("canvas");
     const distanceTo = async (x: number, y: number) => {
-        const at = await cursor.boundingBox();
-        return at ? Math.hypot(at.x - x, at.y - y) : Infinity;
+        const [at, board] = await Promise.all([cursor.boundingBox(), view.boundingBox()]);
+        return at && board ? Math.hypot(at.x - board.x - x, at.y - board.y - y) : Infinity;
     };
     await expect(cursor).toHaveText(user.name);
     // The site-wide transition would make it trail behind the pointer.
@@ -115,20 +119,27 @@ test("other people's cursors show where they point, at any zoom", async ({ page,
     await expect.poll(() => distanceTo(target.x, target.y)).toBeLessThan(4);
     await expect(page.getByTestId("cursor")).toHaveCount(0);
 
-    // Zooming in around the top left corner moves the point, and the cursor with it.
-    await other.mouse.move(box.x + 1, box.y + 1);
+    // Zooming in around a point near the corner moves the target, and the cursor with it.
+    const around = { x: 2, y: 20 };
+    await view.hover({ position: around });
     for (let i = 0; i < 3; i++) await other.mouse.wheel(0, -100);
-    const zoom = 1.1 ** 3;
-    await expect.poll(() => distanceTo(box.x + box.width * 0.4 * zoom, box.y + box.height * 0.6 * zoom)).toBeLessThan(5);
+    const zoomed = (from: number, to: number) => from + (to - from) * 1.1 ** 3;
+    await expect.poll(() => distanceTo(zoomed(around.x, target.x), zoomed(around.y, target.y))).toBeLessThan(5);
 
     // It goes away when the pointer leaves the board.
     await page.getByRole("button", { name: "Share" }).hover();
     await expect(cursor).toHaveCount(0);
 
     // And when someone stops moving for a while.
-    await page.mouse.move(target.x, target.y);
+    await canvas.hover({ position: target });
     await expect(cursor).toHaveCount(1);
     await expect(cursor).toHaveCount(0, { timeout: 13_000 });
+
+    // And right away when they leave the page.
+    await canvas.hover({ position: { x: target.x - 10, y: target.y } });
+    await expect(cursor).toHaveCount(1);
+    await page.goto("/");
+    await expect(cursor).toHaveCount(0);
     await otherContext.close();
 });
 
