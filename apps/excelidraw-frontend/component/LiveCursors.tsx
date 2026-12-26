@@ -75,12 +75,15 @@ export function LiveCursors({ roomId, socket, game, canvasRef }: {
         canvas.addEventListener("pointerdown", onMove);
         canvas.addEventListener("pointerleave", onLeave);
         canvas.addEventListener("pointercancel", onLeave);
+        // Say goodbye when the tab closes: a hosted server can take 10 seconds to notice.
+        window.addEventListener("pagehide", onLeave);
         return () => {
             onLeave();
             canvas.removeEventListener("pointermove", onMove);
             canvas.removeEventListener("pointerdown", onMove);
             canvas.removeEventListener("pointerleave", onLeave);
             canvas.removeEventListener("pointercancel", onLeave);
+            window.removeEventListener("pagehide", onLeave);
         };
     }, [canvasRef, game, roomId, socket]);
 
