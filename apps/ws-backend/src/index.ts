@@ -43,9 +43,9 @@ const pendingShapeUpdates = new Map<string, NodeJS.Timeout>();
 const ROOM_WRITE_TYPES = new Set(["chat", "draw", "edit_shape", "erase", "user_activity"]);
 
 /**
- * Tells a client its login was rejected, then disconnects it. The pause is there because
- * hosting proxies can drop a close sent the moment the connection opens. Some also replace
- * the close code, so the reason is sent as a message too.
+ * Tells a client its login was rejected, then disconnects it. Clients should rely on the
+ * message: on the live site the close code was seen to get lost on the way (the client got
+ * a 1006 about 20 seconds later). The cause isn't known, and the pause didn't prevent it.
  */
 function rejectLogin(ws: WebSocket) {
     setTimeout(() => {

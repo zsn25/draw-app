@@ -49,8 +49,8 @@ export function RoomCanvas({roomId}: {roomId: string}) {
                 ws.send(data);
             };
 
-            // The server rejected the login. It also closes with 1008 (below), but hosting
-            // proxies can lose that code, so it sends this message first.
+            // The server rejected the login. It also closes with 1008 (below), but that
+            // code can get lost on the way, so it sends this message first.
             let rejected = false;
             const onRejected = () => {
                 if (rejected) return;
