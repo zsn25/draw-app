@@ -7,6 +7,7 @@ A real-time collaborative whiteboard. Everyone in a room draws on the same board
 ## Features
 
 - **Real-time collaboration**: shapes, edits and erases are broadcast to everyone in the room over WebSockets, with a live participant count.
+- **Live cursors**: see where everyone else is pointing, with the name on their account. Positions are passed on, never saved.
 - **Saved automatically**: every change is stored in PostgreSQL *before* it is broadcast, so a refresh or a late joiner always sees the full board.
 - **Drawing tools**: rectangles, circles, freehand pencil and text. Move, resize, erase, undo and redo.
 - **Infinite canvas**: pan and zoom. Shapes are stored in world coordinates, so they keep their place at any screen size.
@@ -148,11 +149,13 @@ To use a browser you already have instead of downloading one, set `PW_CHANNEL=ms
   - health checks, and a clean 500 instead of a crash when the database can't be reached;
   - the WebSocket server refusing bad tokens, writes before joining a room, and nonexistent rooms;
   - a shape reaching another client and being saved;
+  - a cursor reaching the others in the room under the account's name, and not being saved;
   - the backends refusing a weak `JWT_SECRET`.
 - **Browser tests** (`tests/board.spec.ts`):
   - sign in, create a room, draw a rectangle, check it appears live in a second tab, then reload and check it is drawn again in the same place;
   - with a login the server rejects, check the board sends the user to sign in, even if the server's close signal is lost, and back to the board afterwards;
-  - copy a board's link with the Share button, including when the browser blocks copying, and follow one as someone new through sign-up to the board.
+  - copy a board's link with the Share button, including when the browser blocks copying, and follow one as someone new through sign-up to the board;
+  - see another person's cursor at the right spot at any zoom, and see it go when they leave or stop moving.
 
 Every push to `main` and every pull request runs the build and all tests on Node 22 and 26 in [GitHub Actions](.github/workflows/ci.yml), against PostgreSQL started from `docker-compose.yml`.
 
@@ -160,7 +163,6 @@ Every push to `main` and every pull request runs the build and all tests on Node
 
 - Token expiry and sign-out
 - Live deployment
-- Live cursors
 
 ## Author
 

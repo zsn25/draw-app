@@ -738,6 +738,23 @@ export class Game {
     };
   }
 
+  // The canvas can be stretched to fit the page, so a point on the page (relative to the
+  // canvas) isn't always the same number of canvas pixels in. These two allow for that.
+  public pageToWorld(pageX: number, pageY: number): { x: number, y: number } {
+    return this.screenToWorld(
+      pageX * this.canvas.width / (this.canvas.clientWidth || 1),
+      pageY * this.canvas.height / (this.canvas.clientHeight || 1)
+    );
+  }
+
+  public worldToPage(worldX: number, worldY: number): { x: number, y: number } {
+    const { x, y } = this.worldToScreen(worldX, worldY);
+    return {
+      x: x * this.canvas.clientWidth / (this.canvas.width || 1),
+      y: y * this.canvas.clientHeight / (this.canvas.height || 1)
+    };
+  }
+
   // Pan the viewport
   private pan(deltaX: number, deltaY: number) {
     this.offsetX += deltaX;

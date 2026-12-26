@@ -174,6 +174,47 @@ test.describe("WebSocket server", () => {
         a.ws.close();
         b.ws.close();
     });
+
+    test("cursors reach the others in the room, with the account's name, and aren't saved", async () => {
+        const alice = await newUser();
+        const bob = await newUser();
+        const roomId = await newRoom(alice.token);
+        const otherRoom = await newRoom(alice.token);
+        const cursors = (c: ReturnType<typeof connect>) => c.messages.filter((m) => m.type === "cursor");
+        const joined = async (token: string, room: string) => {
+            const c = connect(token);
+            await c.opened;
+            c.send({ type: "join_room", roomId: room });
+            await expect.poll(() => c.messages.some((m) => m.type === "participant_count_update")).toBe(true);
+            return c;
+        };
+        const a = await joined(alice.token, roomId);
+        const b = await joined(bob.token, roomId);
+        const elsewhere = await joined(bob.token, otherRoom);
+
+        // Claiming another name, or sending nonsense, changes nothing.
+        a.send({ type: "user_activity", roomId, activity: "moving", userName: "Somebody Else" });
+        a.send({ type: "cursor", roomId, x: "1", y: {} });
+        a.send({ type: "cursor", roomId, x: 12.5, y: -40, name: "Somebody Else" });
+        await expect.poll(() => cursors(b).length).toBe(1);
+        const [cursor] = cursors(b);
+        expect(cursor).toEqual({ type: "cursor", roomId, cursorId: expect.any(String), name: alice.name, x: 12.5, y: -40 });
+
+        // Someone who hasn't joined the room can't show a cursor in it.
+        elsewhere.send({ type: "cursor", roomId, x: 1, y: 1 });
+
+        // Leaving takes the cursor away.
+        a.ws.close();
+        await expect.poll(() => cursors(b).length).toBe(2);
+        expect(cursors(b)[1]).toEqual({ type: "cursor", roomId, cursorId: cursor.cursorId, x: null, y: null });
+
+        expect(cursors(a)).toEqual([]);
+        expect(cursors(elsewhere)).toEqual([]);
+        const saved = await (await fetch(`${API}/chats/${roomId}`)).json();
+        expect(saved.messages).toEqual([]);
+        b.ws.close();
+        elsewhere.ws.close();
+    });
 });
 
 // Starts its own API whose database can't be reached, so it never touches a real one.
