@@ -142,15 +142,15 @@ pnpm test:browser                       # the end-to-end browser test only
 To use a browser you already have instead of downloading one, set `PW_CHANNEL=msedge` or `PW_CHANNEL=chrome`.
 
 - **API tests** (`tests/api.spec.ts`) cover:
-  - sign-up and sign-in, including 400s with a message for invalid input, 409 for a taken email, and one 401 for a wrong password or an unknown email;
+  - sign-up and sign-in, including 400s with a message for invalid input, 409 for a taken email or room name, and one 401 for a wrong password or an unknown email;
   - clean 401s for missing, forged or old-secret tokens;
-  - health checks;
+  - health checks, and a clean 500 instead of a crash when the database can't be reached;
   - the WebSocket server refusing bad tokens, writes before joining a room, and nonexistent rooms;
   - a shape reaching another client and being saved;
   - the backends refusing a weak `JWT_SECRET`.
 - **Browser tests** (`tests/board.spec.ts`):
   - sign in, create a room, draw a rectangle, check it appears live in a second tab, then reload and check it is drawn again in the same place;
-  - with a login the server rejects, check the board sends the user to sign in and back to the board afterwards.
+  - with a login the server rejects, check the board sends the user to sign in, even if the host loses the close signal, and back to the board afterwards.
 
 Every push to `main` and every pull request runs the build and all tests on Node 22 and 26 in [GitHub Actions](.github/workflows/ci.yml), against PostgreSQL started from `docker-compose.yml`.
 

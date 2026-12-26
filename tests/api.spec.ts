@@ -1,8 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { createServer, type AddressInfo } from "node:net";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { API, WS, connect, newRoom, newUser, oldSecretToken, post, savedShapes, sleep } from "./helpers";
+import { API, WS, connect, newRoom, newUser, oldSecretToken, post, savedShapes, sleep, tokenSignedWith } from "./helpers";
+
+const root = path.resolve(__dirname, "..");
+const tsx = createRequire(path.join(root, "package.json")).resolve("tsx/cli");
 
 const shape = (id: string) => ({ id, type: "rect", x: 10, y: 10, width: 40, height: 30 });
 
@@ -47,6 +51,16 @@ test.describe("HTTP API", () => {
         expect(again.status).toBe(409);
     });
 
+    test("creating a room with a taken name gets a 409", async () => {
+        const user = await newUser();
+        const name = `dup-${Date.now()}`;
+        const headers = { Authorization: `Bearer ${user.token}` };
+        expect((await post("/room", { name }, headers)).status).toBe(200);
+        const again = await post("/room", { name }, headers);
+        expect(again.status).toBe(409);
+        expect(again.json).toEqual({ message: "A room with this name already exists" });
+    });
+
     test("both servers answer a health check", async () => {
         expect(await (await fetch(`${API}/health`)).json()).toEqual({ status: "ok" });
         const ws = await fetch(WS.replace(/^ws/, "http") + "/health");
@@ -84,11 +98,13 @@ test.describe("HTTP API", () => {
 });
 
 test.describe("WebSocket server", () => {
-    test("connections without a valid token are closed with 1008", async () => {
+    test("connections without a valid token are told why and closed with 1008", async () => {
         const user = await newUser();
         for (const token of [null, "garbage", oldSecretToken(user.userId)]) {
             const c = connect(token);
             expect(await Promise.race([c.closed, sleep(5000).then(() => "still open")])).toBe(1008);
+            // Hosting proxies can lose the close code, so the reason is also sent as a message.
+            expect(c.messages).toEqual([{ type: "unauthorized", message: "Please sign in again" }]);
         }
     });
 
@@ -148,9 +164,45 @@ test.describe("WebSocket server", () => {
     });
 });
 
+// Starts its own API whose database can't be reached, so it never touches a real one.
+test("the API survives an unreachable database and says so", async () => {
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise((resolve) => probe.close(resolve));
+
+    const secret = "unreachable-database-test-secret";
+    const api = spawn(process.execPath, [tsx, "src/index.ts"], {
+        cwd: path.join(root, "apps/http-backend"),
+        env: { ...process.env, PORT: String(port), JWT_SECRET: secret, DATABASE_URL: "postgresql://nobody:nothing@127.0.0.1:1/none" },
+        stdio: "ignore",
+    });
+    try {
+        const url = `http://127.0.0.1:${port}`;
+        const health = () => fetch(`${url}/health`).then((r) => r.status, () => 0);
+        await expect.poll(health, { timeout: 20_000 }).toBe(200);
+
+        const json = { "Content-Type": "application/json" };
+        const account = { email: "someone@example.com", password: "Pw!abcdefgh", name: "Someone" };
+        const auth = { Authorization: `Bearer ${tokenSignedWith(secret, "someone")}` };
+        const requests: [string, RequestInit][] = [
+            ["/signup", { method: "POST", headers: json, body: JSON.stringify(account) }],
+            ["/signin", { method: "POST", headers: json, body: JSON.stringify(account) }],
+            ["/room", { method: "POST", headers: { ...json, ...auth }, body: JSON.stringify({ name: "any-room" }) }],
+            ["/room/any-room", {}],
+        ];
+        for (const [route, init] of requests) {
+            const res = await fetch(url + route, init).catch(() => null);
+            expect(res?.status, route).toBe(500);
+            expect(await res!.json(), route).toEqual({ message: "Something went wrong. Please try again." });
+            expect(await health(), `still running after ${route}`).toBe(200);
+        }
+    } finally {
+        api.kill();
+    }
+});
+
 test.describe("JWT_SECRET", () => {
-    const root = path.resolve(__dirname, "..");
-    const tsx = createRequire(path.join(root, "package.json")).resolve("tsx/cli");
     const loadConfig = (secret: string | undefined) => {
         const env = { ...process.env };
         delete env.JWT_SECRET;
