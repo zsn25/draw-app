@@ -42,6 +42,19 @@ const pendingShapeUpdates = new Map<string, NodeJS.Timeout>();
 // Message types that change a room's board; the sender must have joined that room
 const ROOM_WRITE_TYPES = new Set(["chat", "draw", "edit_shape", "erase", "user_activity"]);
 
+/**
+ * Tells a client its login was rejected, then disconnects it. The pause is there because
+ * hosting proxies can drop a close sent the moment the connection opens. Some also replace
+ * the close code, so the reason is sent as a message too.
+ */
+function rejectLogin(ws: WebSocket) {
+    setTimeout(() => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        ws.send(JSON.stringify({ type: "unauthorized", message: "Please sign in again" }));
+        ws.close(1008, "Unauthorized");
+    }, 500);
+}
+
 async function roomExists(roomId: unknown): Promise<boolean> {
     const id = Number(roomId);
     if (!Number.isInteger(id) || id <= 0) return false;
@@ -60,7 +73,7 @@ wss.on("connection",function connection(ws,request){
     const ready: Promise<user | null> = verifyToken(token).then((verifiedUserId) => {
         if (!verifiedUserId) {
             console.log("Invalid or missing token, closing connection");
-            ws.close(1008, "Unauthorized");
+            rejectLogin(ws);
             return null;
         }
         console.log("User authenticated:", verifiedUserId);

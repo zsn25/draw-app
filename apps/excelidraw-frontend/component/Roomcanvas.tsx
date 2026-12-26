@@ -49,6 +49,23 @@ export function RoomCanvas({roomId}: {roomId: string}) {
                 ws.send(data);
             };
 
+            // The server rejected the login. It also closes with 1008 (below), but hosting
+            // proxies can lose that code, so it sends this message first.
+            let rejected = false;
+            const onRejected = () => {
+                if (rejected) return;
+                rejected = true;
+                sendToSignIn(roomId, true);
+            };
+            // Not ws.onmessage: the drawing code sets that one.
+            ws.addEventListener("message", (event) => {
+                try {
+                    if (JSON.parse(event.data).type === "unauthorized") onRejected();
+                } catch {
+                    // Not JSON; the drawing code deals with it.
+                }
+            });
+
             ws.onerror = (error) => {
                 console.error("WebSocket error:", error);
                 // Don't set error immediately, let onclose handle it
@@ -65,8 +82,8 @@ export function RoomCanvas({roomId}: {roomId: string}) {
 
                 // 1008: the server rejected the login (expired, or signed with an old secret).
                 // Retrying can't help, so ask the user to sign in again.
-                if (event.code === 1008) {
-                    sendToSignIn(roomId, true);
+                if (rejected || event.code === 1008) {
+                    onRejected();
                     return;
                 }
 

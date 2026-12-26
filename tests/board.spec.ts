@@ -79,6 +79,17 @@ test("a shape syncs live to a second tab and stays in place after a reload", asy
     expect(await inkIn(page, inside)).toBe(0);
 });
 
+test("a rejected login is noticed even if the connection never closes", async ({ page }) => {
+    // Imitates a hosting proxy that passes the server's message on but loses the close.
+    await page.routeWebSocket(/token=/, (ws) => {
+        ws.send(JSON.stringify({ type: "unauthorized", message: "Please sign in again" }));
+    });
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("authToken", "rejected"));
+    await page.goto("/canvas/1");
+    await page.waitForURL((url) => url.pathname === "/signin" && url.searchParams.get("expired") === "1");
+});
+
 test("a rejected login is sent to sign in and comes back to the board", async ({ page }) => {
     const user = await newUser();
     const roomId = await newRoom(user.token);
