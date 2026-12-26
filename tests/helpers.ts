@@ -45,14 +45,17 @@ export async function savedShapes(roomId: string): Promise<any[]> {
     return messages.map((m: { message: string }) => JSON.parse(m.message).shape).filter(Boolean);
 }
 
-/** A token signed with the hard-coded secret the backends used before phase 2. */
-export function oldSecretToken(userId: string) {
+/** A login token signed with the given secret. */
+export function tokenSignedWith(secret: string, userId: string) {
     const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
     const head = b64({ alg: "HS256", typ: "JWT" });
     const body = b64({ userId, iat: Math.floor(Date.now() / 1000) });
-    const sig = createHmac("sha256", "123123").update(`${head}.${body}`).digest("base64url");
+    const sig = createHmac("sha256", secret).update(`${head}.${body}`).digest("base64url");
     return `${head}.${body}.${sig}`;
 }
+
+/** A token signed with the hard-coded secret the backends used before phase 2. */
+export const oldSecretToken = (userId: string) => tokenSignedWith("123123", userId);
 
 /** A WebSocket client that records every message and how it closed. */
 export function connect(token: string | null) {

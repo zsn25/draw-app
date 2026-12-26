@@ -1,4 +1,4 @@
-import express from "express";
+import express, { type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import { signToken } from "@repo/backend-common/auth"
 import {CreateUserSchema,SigninSchema,CreateRoomSchema,firstIssue} from "@repo/common/types"
 import {prismaClient} from "@repo/db/client"
@@ -14,8 +14,15 @@ const corsOrigins = process.env.CORS_ORIGIN?.split(",").map((o) => o.trim()).fil
 app.use(cors(corsOrigins?.length ? { origin: corsOrigins } : undefined))
 app.use(express.json());
 
+// Express 4 doesn't catch errors from async handlers, and an uncaught one stops the server.
+// This passes them to the error handler at the end of the file.
+const safely = (handler: (req: Request, res: Response) => Promise<void>): RequestHandler =>
+    (req, res, next) => { handler(req, res).catch(next); };
 
-app.post("/signup",async(req,res)=>{
+// Prisma's code for breaking a unique constraint, such as a taken email or room name.
+const isDuplicate = (e: unknown) => (e as { code?: string } | null)?.code === "P2002";
+
+app.post("/signup",safely(async(req,res)=>{
     const parsedData = CreateUserSchema.safeParse(req.body)
     if(!parsedData.success){
         res.status(400).json({
@@ -39,13 +46,14 @@ app.post("/signup",async(req,res)=>{
             userId : user.id
         })
     } catch (e) {
+        if(!isDuplicate(e)) throw e;
         res.status(409).json({
             message:"An account with this email already exists"
         })
     }
-})
+}))
 
-app.post("/signin",async(req,res)=>{
+app.post("/signin",safely(async(req,res)=>{
     const parsedData = SigninSchema.safeParse(req.body);
     if(!parsedData.success){
         res.status(400).json({
@@ -74,9 +82,9 @@ app.post("/signin",async(req,res)=>{
    res.json({   
        token 
    })
-})
+}))
 
-app.post("/room",Middleware,async(req,res)=>{
+app.post("/room",Middleware,safely(async(req,res)=>{
     const parsedData = CreateRoomSchema.safeParse(req.body); 
     if(!parsedData.success){
         res.status(400).json({
@@ -97,11 +105,12 @@ app.post("/room",Middleware,async(req,res)=>{
             roomId :room.id 
         })
     } catch (error) {
+        if(!isDuplicate(error)) throw error;
         res.status(409).json({
             message:"A room with this name already exists"
         })
     }
-})
+}))
 app.get("/chats/:roomId",async (req,res)=>{
     try {
         const roomId = Number(req.params.roomId);
@@ -136,7 +145,7 @@ app.get("/chats/:roomId",async (req,res)=>{
         });
     }
 })
-app.get("/room/:slug", async (req, res) => {
+app.get("/room/:slug", safely(async (req, res) => {
     const slug = req.params.slug;
     const room = await prismaClient.room.findFirst({
         where: {
@@ -147,9 +156,25 @@ app.get("/room/:slug", async (req, res) => {
     res.json({
         roomId: room?.id
     })
-})
+}))
 app.get("/health", (_req, res) => {
     res.json({ status: "ok" });
+});
+
+// Requests Express itself refuses (such as malformed JSON) keep their 4xx status.
+// Anything else is our problem: log the details and don't send them to the caller.
+app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+        next(error);
+        return;
+    }
+    const status = (error as { status?: number } | null)?.status;
+    if (status && status >= 400 && status < 500) {
+        res.status(status).json({ message: "Invalid request" });
+        return;
+    }
+    console.error("Request failed:", error);
+    res.status(500).json({ message: "Something went wrong. Please try again." });
 });
 
 // Hosting platforms set PORT; 3002 is the local default the frontend expects.
