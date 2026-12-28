@@ -160,6 +160,47 @@ test("the board opens in place, without sliding or scrolling", async ({ page }) 
     expect(scrolled).toBe(0);
 });
 
+test("the background grid covers the whole board and moves with the drawing", async ({ page }) => {
+    await openNewBoard(page);
+    const canvas = page.locator("canvas");
+    // Where the grid lines are, in pixels from the left and from the top.
+    const grid = () => canvas.evaluate((element) => {
+        const { width, height } = element as HTMLCanvasElement;
+        const { data } = (element as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, width, height);
+        const lines = (length: number, across: number, at: (i: number, j: number) => number) => {
+            const found: number[] = [];
+            for (let i = 0; i < length; i++) {
+                let line = true;
+                for (let j = 0; j < across && line; j++) line = data[at(i, j) * 4]! < 255;
+                // A line can be two pixels wide.
+                if (line && i - (found.at(-1) ?? -9) > 2) found.push(i);
+            }
+            return found;
+        };
+        return { width, height, x: lines(width, height, (x, y) => y * width + x), y: lines(height, width, (y, x) => y * width + x) };
+    });
+    // Lines all the way across, one of them through the given point.
+    const expectGrid = async (spacing: number, through: (width: number, height: number) => { x: number; y: number }) => {
+        await expect(async () => {
+            const { width, height, x, y } = await grid();
+            const point = through(width, height);
+            for (const [lines, size, middle] of [[x, width, point.x], [y, height, point.y]] as const) {
+                expect(lines[0]).toBeLessThanOrEqual(spacing + 1);
+                expect(lines.at(-1)).toBeGreaterThanOrEqual(size - spacing - 2);
+                expect(Math.abs(lines.length - size / spacing)).toBeLessThan(2);
+                expect(Math.min(...lines.map((line) => Math.abs(line - middle)))).toBeLessThan(2);
+            }
+        }).toPass({ timeout: 5_000 });
+    };
+    await expectGrid(50, (width, height) => ({ x: width / 2, y: height / 2 }));
+
+    // Zooming in around a point near the corner moves the middle of the drawing, and the grid.
+    await canvas.hover({ position: { x: 2, y: 20 } });
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
+    const zoom = 1.1 ** 3;
+    await expectGrid(50 * zoom, (width, height) => ({ x: 2 + (width / 2 - 2) * zoom, y: 20 + (height / 2 - 20) * zoom }));
+});
+
 test("other people's cursors show where they point, at any zoom", async ({ page, browser }) => {
     test.setTimeout(60_000); // includes waiting for an idle cursor to go away
     const { user, roomId } = await openNewBoard(page);

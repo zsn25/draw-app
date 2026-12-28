@@ -1532,8 +1532,9 @@ export class Game {
     this.ctx.imageSmoothingQuality = 'high';
     
     const gridSize = 50 * this.scale;
-    const startX = Math.floor(this.offsetX / gridSize) * gridSize;
-    const startY = Math.floor(this.offsetY / gridSize) * gridSize;
+    // The first line at or just before the edge, in step with the drawing
+    const startX = this.offsetX - Math.ceil(this.offsetX / gridSize) * gridSize;
+    const startY = this.offsetY - Math.ceil(this.offsetY / gridSize) * gridSize;
     
     // Batch grid drawing for better performance
     this.ctx.beginPath();
