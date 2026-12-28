@@ -230,6 +230,8 @@ async function downloadPicture(page: Page) {
         ctx.drawImage(image, 0, 0);
         const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
         const boxes: Record<string, { left: number; top: number; right: number; bottom: number }> = {};
+        // Pixels that aren't white near the top right corner, where the tests draw nothing.
+        let stray = 0;
         for (let i = 0; i < pixels.length; i += 4) {
             const [r, g, b, a] = [pixels[i]!, pixels[i + 1]!, pixels[i + 2]!, pixels[i + 3]!];
             const kind = a < 255 ? "see-through"
@@ -237,15 +239,15 @@ async function downloadPicture(page: Page) {
                 : r === 255 && g === 0 && b === 0 ? "red"
                 : r === 0 && g === 170 && b === 0 ? "green"
                 : r > 240 && g > 200 && b < 120 ? "yellow"
-                : r === g && g === b && r > 230 ? "grey"
                 : b > r + 60 ? "blue"
                 : "other";
             const x = (i / 4) % image.width, y = Math.floor(i / 4 / image.width);
+            if (kind !== "white" && x > image.width / 4 && y < image.height / 4) stray++;
             const box = (boxes[kind] ??= { left: x, top: y, right: x, bottom: y });
             box.left = Math.min(box.left, x); box.right = Math.max(box.right, x);
             box.top = Math.min(box.top, y); box.bottom = Math.max(box.bottom, y);
         }
-        return { width: image.width, height: image.height, boxes };
+        return { width: image.width, height: image.height, boxes, stray };
     }, base64);
     return { name: download.suggestedFilename(), ...picture };
 }
@@ -264,16 +266,10 @@ test("Download saves the whole drawing, without the grid or outlines", async ({ 
 
     const picture = await downloadPicture(page);
     expect(picture.name).toBe(`drawsync-board-${roomId}.png`);
-    const { red, green, blue, yellow, grey } = picture.boxes;
+    const { red, green, blue, yellow } = picture.boxes;
     expect(blue, "the text").toBeTruthy();
     expect(yellow, "the selection").toBeUndefined();
-    // Text has a soft grey shadow. Grid lines would be grey all over the picture.
-    if (grey) {
-        expect(grey.left).toBeGreaterThan(blue!.left - 10);
-        expect(grey.right).toBeLessThan(blue!.right + 10);
-        expect(grey.top).toBeGreaterThan(blue!.top - 10);
-        expect(grey.bottom).toBeLessThan(blue!.bottom + 10);
-    }
+    expect(picture.stray, "the grid").toBe(0);
     expect(picture.boxes["see-through"]).toBeUndefined();
     // Twice the size on the board: 1640 by 1240 from the rectangle's corner to the circle's edge.
     expect(Math.abs(green!.right - red!.left - 1640 * 2)).toBeLessThan(8);
