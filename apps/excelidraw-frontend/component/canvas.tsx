@@ -31,7 +31,6 @@ export function Canvas({
     const [isConnected, setIsConnected] = useState(false);
     const [participantCount, setParticipantCount] = useState(1);
     const [showWelcome, setShowWelcome] = useState(true);
-    const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
     const [isPanning, setIsPanning] = useState(false);
     
     // AI Tools State
@@ -217,7 +216,6 @@ export function Canvas({
             
             const handleOpen = () => {
                 setIsConnected(true);
-                // Request current participant count when connection opens
                 socket.send(JSON.stringify({
                     type: "get_participant_count",
                     roomId: roomId
@@ -241,7 +239,9 @@ export function Canvas({
             socket.addEventListener('open', handleOpen);
             socket.addEventListener('close', handleClose);
             socket.addEventListener('message', handleMessage);
-            
+            // Usually it is open already, and the count sent on joining may have come and gone
+            if (socket.readyState === WebSocket.OPEN) handleOpen();
+
             return () => {
                 socket.removeEventListener('open', handleOpen);
                 socket.removeEventListener('close', handleClose);
@@ -249,24 +249,6 @@ export function Canvas({
             };
         }
     }, [socket, roomId]);
-
-    useEffect(() => {
-        const updateCanvasSize = () => {
-            const width = window.innerWidth;
-            const height = window.innerHeight - 80; // Account for top bar
-            setCanvasSize({ width, height });
-            
-            if (canvasRef.current) {
-                canvasRef.current.width = width;
-                canvasRef.current.height = height;
-            }
-        };
-
-        updateCanvasSize();
-        window.addEventListener('resize', updateCanvasSize);
-        
-        return () => window.removeEventListener('resize', updateCanvasSize);
-    }, []);
 
     // Add keyboard event listener for text typing
     useEffect(() => {
@@ -638,7 +620,7 @@ export function Canvas({
                     <div className="flex items-center space-x-2">
                         <div className="flex items-center space-x-1 text-gray-600 text-xs">
                             <Users size={14} />
-                            <span>{participantCount}</span>
+                            <span title="People on this board">{participantCount}</span>
                         </div>
                         <ShareButton roomId={roomId} />
                         {AI_ENABLED && <button
@@ -664,7 +646,8 @@ export function Canvas({
             </div>
 
             {/* Main Canvas Area */}
-            <div className="flex-1 relative overflow-hidden">
+            {/* overflow-clip, because overflow-hidden can still be scrolled, by moving the focus */}
+            <div className="flex-1 relative overflow-clip">
                 {/* Canvas */}
                 <canvas
                     ref={canvasRef}

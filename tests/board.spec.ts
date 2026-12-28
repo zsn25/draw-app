@@ -91,6 +91,75 @@ async function openNewBoard(page: Page, existingRoom?: string) {
     return { user, roomId };
 }
 
+test("shapes land under the pointer, also near the bottom and after resizing", async ({ page }) => {
+    await openNewBoard(page);
+    const canvas = page.locator("canvas");
+    // Draws a rectangle and checks that ink appears along its bottom edge, where the pointer was.
+    const drawAndCheck = async (left: number) => {
+        await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+        const size = (await canvas.boundingBox())!;
+        await canvas.hover({ position: { x: left, y: size.height * 0.5 } });
+        const box = (await canvas.boundingBox())!;
+        const end = { x: box.x + left + 80, y: box.y + Math.round(box.height * 0.8) };
+        await page.mouse.down();
+        await page.mouse.move(end.x, end.y, { steps: 5 });
+        await page.mouse.up();
+        const edge = { x1: end.x - 70, y1: end.y - 3, x2: end.x - 10, y2: end.y + 3 };
+        await expect.poll(() => inkIn(page, edge)).toBeGreaterThan(50);
+    };
+    await drawAndCheck(200);
+    await page.setViewportSize({ width: 1000, height: 600 });
+    await drawAndCheck(200);
+});
+
+test("the people counter is right when others join and leave", async ({ page, browser }) => {
+    const people = (p: Page) => p.getByTitle("People on this board");
+    // The first count can arrive before the board is listening. Here it always does.
+    await page.routeWebSocket(/token=/, (ws) => {
+        const server = ws.connectToServer();
+        let asked = false;
+        ws.onMessage((message) => {
+            if (String(message).includes("get_participant_count")) asked = true;
+            server.send(message);
+        });
+        server.onMessage((message) => {
+            if (asked || !String(message).includes("participant_count_update")) ws.send(message);
+        });
+    });
+    const otherContext = await browser.newContext();
+    const other = await otherContext.newPage();
+    const { roomId } = await openNewBoard(other);
+    await openNewBoard(page, roomId);
+    await expect(people(page)).toHaveText("2");
+    await expect(people(other)).toHaveText("2");
+
+    // Closing the page counts right away.
+    await other.goto("/room");
+    await expect(people(page)).toHaveText("1");
+
+    // So does going back to the rooms page from within the site.
+    await other.getByPlaceholder("Enter Room ID").fill(roomId);
+    await other.getByRole("button", { name: "Join Room" }).click();
+    await openBoard(other);
+    await expect(people(page)).toHaveText("2");
+    await other.goBack();
+    await other.waitForURL("**/room");
+    await expect(people(page)).toHaveText("1");
+    await otherContext.close();
+});
+
+test("the board opens in place, without sliding or scrolling", async ({ page }) => {
+    await openNewBoard(page);
+    await expect(page.locator("body")).toHaveCSS("transition-duration", "0s");
+    const scrolled = await page.locator("canvas").evaluate((canvas) => {
+        const area = canvas.parentElement!;
+        area.appendChild(Object.assign(document.createElement("div"), { style: "position:absolute;top:100%;height:50px;width:1px" }));
+        area.scrollTop = 3;
+        return area.scrollTop;
+    });
+    expect(scrolled).toBe(0);
+});
+
 test("other people's cursors show where they point, at any zoom", async ({ page, browser }) => {
     test.setTimeout(60_000); // includes waiting for an idle cursor to go away
     const { user, roomId } = await openNewBoard(page);
