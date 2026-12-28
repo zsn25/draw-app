@@ -1,10 +1,11 @@
 import { initDraw } from "@/draw";
 import { useEffect, useRef, useState } from "react";
 import { IconButton } from "./IconButton";
-import { Circle, Pencil, RectangleHorizontalIcon, Eraser, Users, Settings, Download, Undo2, Redo2, Palette, X, Minus, Brain, Sparkles, Upload, Shapes, Layout, Type, Wand2, Download as DownloadIcon, Copy, Trash2, Layers, Eye, EyeOff, Droplets, Pipette, PenLine } from "lucide-react";
+import { Circle, Pencil, RectangleHorizontalIcon, Eraser, Users, Settings, Undo2, Redo2, Palette, X, Minus, Brain, Sparkles, Upload, Shapes, Layout, Type, Wand2, Download as DownloadIcon, Copy, Trash2, Layers, Eye, EyeOff, Droplets, Pipette, PenLine } from "lucide-react";
 import { Game } from "@/draw/Game";
 import { AI_ENABLED, getMLBackendUrl } from "@/config";
 import { DrawingIndicator } from "./DrawingIndicator";
+import { DownloadButton } from "./DownloadButton";
 import { ShareButton } from "./ShareButton";
 import { LiveCursors } from "./LiveCursors";
 
@@ -374,15 +375,6 @@ export function Canvas({
     const handleRedo = () => {
         if (game) {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true }));
-        }
-    };
-
-    const handleDownload = () => {
-        if (canvasRef.current) {
-            const link = document.createElement('a');
-            link.download = `drawing-${roomId}.png`;
-            link.href = canvasRef.current.toDataURL();
-            link.click();
         }
     };
 
@@ -761,13 +753,7 @@ export function Canvas({
                         >
                             <Redo2 size={16} />
                         </button>
-                        <button
-                            onClick={handleDownload}
-                            className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-all duration-200"
-                            title="Download"
-                        >
-                            <Download size={16} />
-                        </button>
+                        <DownloadButton roomId={roomId} game={game} />
                     </div>
                 </div>
 

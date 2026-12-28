@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { nextPath } from "../apps/excelidraw-frontend/lib/nextPath";
-import { newRoom, newUser, oldSecretToken, savedShapes } from "./helpers";
+import { connect, newRoom, newUser, oldSecretToken, savedShapes } from "./helpers";
 
 /** Closes the welcome dialog and quick tips, then waits for the live connection. */
 async function openBoard(page: Page) {
@@ -201,6 +202,116 @@ test("the background grid covers the whole board and moves with the drawing", as
     await expectGrid(50 * zoom, (width, height) => ({ x: 2 + (width / 2 - 2) * zoom, y: 20 + (height / 2 - 20) * zoom }));
 });
 
+/** A new room with a red rectangle and a green circle in it, at the given places. */
+async function roomWithShapes(rect: { x: number; y: number }, circle: { x: number; y: number }) {
+    const user = await newUser();
+    const roomId = await newRoom(user.token);
+    const style = (color: string) => ({ fillColor: color, strokeColor: color, strokeWidth: 2, strokeStyle: { type: "solid", width: 2 }, opacity: 1 });
+    const client = connect(user.token);
+    await client.opened;
+    client.send({ type: "join_room", roomId });
+    await expect.poll(() => client.messages.some((m) => m.type === "participant_count_update")).toBe(true);
+    client.send({ type: "draw", roomId, shape: { id: randomBytes(8).toString("hex"), type: "rect", ...rect, width: 100, height: 60, style: style("#ff0000") } });
+    client.send({ type: "draw", roomId, shape: { id: randomBytes(8).toString("hex"), type: "circle", centerX: circle.x, centerY: circle.y, radius: 40, style: style("#00aa00") } });
+    await expect.poll(async () => (await savedShapes(roomId)).length).toBe(2);
+    client.ws.close();
+    return roomId;
+}
+
+/** Clicks Download and measures the picture: its size, and the box around each colour in it. */
+async function downloadPicture(page: Page) {
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTitle("Download").click()]);
+    const base64 = (await readFile(await download.path())).toString("base64");
+    const picture = await page.evaluate(async (data) => {
+        const blob = await (await fetch("data:image/png;base64," + data)).blob();
+        const image = await createImageBitmap(blob);
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const ctx = canvas.getContext("2d")!;
+        ctx.drawImage(image, 0, 0);
+        const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
+        const boxes: Record<string, { left: number; top: number; right: number; bottom: number }> = {};
+        for (let i = 0; i < pixels.length; i += 4) {
+            const [r, g, b, a] = [pixels[i]!, pixels[i + 1]!, pixels[i + 2]!, pixels[i + 3]!];
+            const kind = a < 255 ? "see-through"
+                : r === 255 && g === 255 && b === 255 ? "white"
+                : r === 255 && g === 0 && b === 0 ? "red"
+                : r === 0 && g === 170 && b === 0 ? "green"
+                : r > 240 && g > 200 && b < 120 ? "yellow"
+                : r === g && g === b && r > 230 ? "grey"
+                : b > r + 60 ? "blue"
+                : "other";
+            const x = (i / 4) % image.width, y = Math.floor(i / 4 / image.width);
+            const box = (boxes[kind] ??= { left: x, top: y, right: x, bottom: y });
+            box.left = Math.min(box.left, x); box.right = Math.max(box.right, x);
+            box.top = Math.min(box.top, y); box.bottom = Math.max(box.bottom, y);
+        }
+        return { width: image.width, height: image.height, boxes };
+    }, base64);
+    return { name: download.suggestedFilename(), ...picture };
+}
+
+test("Download saves the whole drawing, without the grid or outlines", async ({ page }) => {
+    // Both shapes are outside what the board shows when it opens.
+    const roomId = await roomWithShapes({ x: -900, y: -700 }, { x: 700, y: 500 });
+    await openNewBoard(page, roomId);
+    // Text being typed is selected, so it has an outline on the board.
+    await page.getByRole("button", { name: "Text", exact: true }).click();
+    await page.locator("canvas").click({ position: { x: 500, y: 300 } });
+    // The board takes key presses once it has shared the empty text a second time.
+    await expect.poll(async () => (await savedShapes(roomId)).filter((s) => s.type === "text").length).toBe(2);
+    await page.keyboard.type("Hello");
+    await expect.poll(async () => (await savedShapes(roomId)).some((s) => s.type === "text" && s.text === "Hello")).toBe(true);
+
+    const picture = await downloadPicture(page);
+    expect(picture.name).toBe(`drawsync-board-${roomId}.png`);
+    const { red, green, blue, yellow, grey } = picture.boxes;
+    expect(blue, "the text").toBeTruthy();
+    expect(yellow, "the selection").toBeUndefined();
+    // Text has a soft grey shadow. Grid lines would be grey all over the picture.
+    if (grey) {
+        expect(grey.left).toBeGreaterThan(blue!.left - 10);
+        expect(grey.right).toBeLessThan(blue!.right + 10);
+        expect(grey.top).toBeGreaterThan(blue!.top - 10);
+        expect(grey.bottom).toBeLessThan(blue!.bottom + 10);
+    }
+    expect(picture.boxes["see-through"]).toBeUndefined();
+    // Twice the size on the board: 1640 by 1240 from the rectangle's corner to the circle's edge.
+    expect(Math.abs(green!.right - red!.left - 1640 * 2)).toBeLessThan(8);
+    expect(Math.abs(green!.bottom - red!.top - 1240 * 2)).toBeLessThan(8);
+    // The same small margin on every side.
+    const margins = [red!.left, red!.top, picture.width - 1 - green!.right, picture.height - 1 - green!.bottom];
+    expect(Math.min(...margins)).toBeGreaterThan(20);
+    expect(Math.max(...margins)).toBeLessThan(60);
+
+    // Zooming in changes nothing.
+    await page.locator("canvas").hover({ position: { x: 200, y: 200 } });
+    for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
+    expect(await downloadPicture(page)).toEqual(picture);
+});
+
+test("Download scales a very large drawing down to fit", async ({ page }) => {
+    const roomId = await roomWithShapes({ x: -20_000, y: -3_000 }, { x: 20_000, y: 3_000 });
+    await openNewBoard(page, roomId);
+    const { width, height, boxes } = await downloadPicture(page);
+    expect(Math.max(width, height)).toBeLessThanOrEqual(8192);
+    expect(width * height).toBeLessThanOrEqual(4096 * 4096);
+    expect(boxes.red!.left).toBeLessThan(width * 0.01);
+    expect(boxes.green!.right).toBeGreaterThan(width * 0.99);
+});
+
+test("Download on an empty board says there is nothing to download", async ({ page }) => {
+    await openNewBoard(page);
+    // Clicking with the Text tool without typing leaves an empty text, which doesn't count.
+    await page.getByRole("button", { name: "Text", exact: true }).click();
+    await page.locator("canvas").click({ position: { x: 500, y: 300 } });
+    let downloads = 0;
+    page.on("download", () => downloads++);
+    await page.getByTitle("Download").click();
+    await expect(page.getByText("Nothing to download yet")).toBeVisible();
+    await expect(page.getByText("Nothing to download yet")).toHaveCount(0, { timeout: 6_000 });
+    expect(downloads).toBe(0);
+});
+
 test("other people's cursors show where they point, at any zoom", async ({ page, browser }) => {
     test.setTimeout(60_000); // includes waiting for an idle cursor to go away
     const { user, roomId } = await openNewBoard(page);
@@ -259,7 +370,7 @@ test("the Share button copies the board's link", async ({ page, context }) => {
 
     await page.getByRole("button", { name: "Share" }).click();
     await expect(page.getByRole("button", { name: "Link copied" })).toBeVisible();
-    await expect(page.getByRole("status")).toHaveText("Board link copied");
+    await expect(page.getByRole("status").filter({ hasText: "Board link copied" })).toHaveCount(1);
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url());
     await expect(page.getByRole("button", { name: "Share" })).toBeVisible();
 });
