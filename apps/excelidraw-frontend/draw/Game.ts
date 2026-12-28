@@ -1510,6 +1510,212 @@ export class Game {
     this.ctx.restore();
   }
 
+  private drawShape(shape: Shape) {
+    // Apply shape styling
+    const style = shape.style || this.currentStyle;
+    this.ctx.globalAlpha = style.opacity;
+    
+    // Apply stroke style
+    if (this.selectedShape === shape) {
+      this.ctx.strokeStyle = "#FCD34D"; // Yellow for selected
+      this.ctx.lineWidth = 3;
+      this.ctx.setLineDash([5, 5]);
+    } else {
+      this.ctx.strokeStyle = style.strokeColor;
+      this.ctx.lineWidth = style.strokeWidth;
+      this.applyStrokeStyle(this.ctx, style.strokeStyle);
+    }
+
+    if (shape.type === "rect") {
+      const screenPos = this.worldToScreen(shape.x, shape.y);
+      const screenWidth = shape.width * this.scale;
+      const screenHeight = shape.height * this.scale;
+      
+      // Apply gradient or solid fill
+      if (style.gradient && style.gradient.type !== "none") {
+        const gradient = this.applyGradient(this.ctx, shape, style.gradient);
+        if (gradient) {
+          this.ctx.fillStyle = gradient;
+          this.ctx.fillRect(screenPos.x, screenPos.y, screenWidth, screenHeight);
+        }
+      } else {
+        this.ctx.fillStyle = style.fillColor;
+        this.ctx.fillRect(screenPos.x, screenPos.y, screenWidth, screenHeight);
+      }
+      
+      this.ctx.strokeRect(screenPos.x, screenPos.y, screenWidth, screenHeight);
+    } else if (shape.type === "circle") {
+      const screenPos = this.worldToScreen(shape.centerX, shape.centerY);
+      const screenRadius = Math.abs(shape.radius) * this.scale;
+      
+      this.ctx.beginPath();
+      this.ctx.arc(screenPos.x, screenPos.y, screenRadius, 0, Math.PI * 2);
+      
+      // Apply gradient or solid fill
+      if (style.gradient && style.gradient.type !== "none") {
+        const gradient = this.applyGradient(this.ctx, shape, style.gradient);
+        if (gradient) {
+          this.ctx.fillStyle = gradient;
+          this.ctx.fill();
+        }
+      } else {
+        this.ctx.fillStyle = style.fillColor;
+        this.ctx.fill();
+      }
+      
+      this.ctx.stroke();
+      this.ctx.closePath();
+    } else if (shape.type === "line") {
+      const startPos = this.worldToScreen(shape.startX, shape.startY);
+      const endPos = this.worldToScreen(shape.endX, shape.endY);
+      this.ctx.beginPath();
+      this.ctx.moveTo(startPos.x, startPos.y);
+      this.ctx.lineTo(endPos.x, endPos.y);
+      this.ctx.stroke();
+      this.ctx.closePath();
+    } else if (shape.type === "path") {
+      if (shape.points.length > 1) {
+        // Use smooth path drawing for better quality
+        this.drawSmoothPath(shape.points, style);
+      }
+    } else if (shape.type === "text") {
+      const screenPos = this.worldToScreen(shape.x, shape.y);
+      // Keep text size consistent regardless of zoom level
+      const baseFontSize = shape.fontSize || 16;
+      const adjustedFontSize = Math.max(12, baseFontSize / this.scale);
+      
+      // Use text color from style or fallback to shape color
+      const textColor = shape.style?.textColor || shape.color || "#000000";
+      
+      // Use improved text rendering
+      this.renderText(shape.text, screenPos.x, screenPos.y, adjustedFontSize, textColor, 'default');
+      
+      // Draw selection border for text
+      if (this.selectedShape === shape) {
+        const metrics = this.ctx.measureText(shape.text);
+        const textWidth = metrics.width;
+        const textHeight = shape.fontSize * this.scale;
+        
+        this.ctx.strokeStyle = "#FCD34D";
+        this.ctx.lineWidth = 2;
+        this.ctx.strokeRect(
+          screenPos.x - 2, 
+          screenPos.y - 2, 
+          textWidth + 4, 
+          textHeight + 4
+        );
+        
+        // Draw text cursor if typing and blinking
+        if (this.selectedTool === "text" && this.cursorBlink) {
+          const cursorX = screenPos.x + metrics.width;
+          const cursorY = screenPos.y;
+          const cursorHeight = textHeight;
+          
+          this.ctx.strokeStyle = "#FFFFFF"; // White cursor
+          this.ctx.lineWidth = 2;
+          this.ctx.setLineDash([]); // Solid line
+          this.ctx.beginPath();
+          this.ctx.moveTo(cursorX, cursorY);
+          this.ctx.lineTo(cursorX, cursorY + cursorHeight);
+          this.ctx.stroke();
+        }
+      }
+    }
+  }
+
+  // The area a shape covers, in world coordinates, or null if there is nothing to see.
+  private shapeBounds(shape: Shape): { left: number; top: number; right: number; bottom: number } | null {
+    const xs: number[] = [];
+    const ys: number[] = [];
+    if (shape.type === "rect") {
+      xs.push(shape.x, shape.x + shape.width);
+      ys.push(shape.y, shape.y + shape.height);
+    } else if (shape.type === "circle") {
+      const radius = Math.abs(shape.radius);
+      xs.push(shape.centerX - radius, shape.centerX + radius);
+      ys.push(shape.centerY - radius, shape.centerY + radius);
+    } else if (shape.type === "line") {
+      xs.push(shape.startX, shape.endX);
+      ys.push(shape.startY, shape.endY);
+    } else if (shape.type === "path") {
+      if (shape.points.length < 2) return null;
+      shape.points.forEach((point, i) => {
+        xs.push(point.x);
+        ys.push(point.y);
+        // drawSmoothPath curves towards this point, which can lie outside the others
+        const previous = shape.points[i - 1], next = shape.points[i + 1];
+        if (previous && next) {
+          xs.push(point.x + (next.x - previous.x) * 0.3);
+          ys.push(point.y + (next.y - previous.y) * 0.3);
+        }
+      });
+    } else if (shape.type === "text") {
+      if (!shape.text?.trim()) return null;
+      const fontSize = Math.max(12, shape.fontSize || 16);
+      this.ctx.save();
+      this.ctx.font = this.textFonts['default'].replace('16px', `${fontSize}px`);
+      const width = this.ctx.measureText(shape.text).width;
+      this.ctx.restore();
+      xs.push(shape.x, shape.x + width);
+      ys.push(shape.y, shape.y + fontSize * 1.3);
+    }
+    if (!xs.length || ![...xs, ...ys].every(Number.isFinite)) return null;
+    // Lines are drawn half outside the shape
+    const line = shape.type === "text" ? 0 : (shape.style || this.currentStyle).strokeStyle.width / 2;
+    // Not Math.min(...xs): a long freehand path has too many points for that
+    const min = (values: number[]) => values.reduce((a, b) => Math.min(a, b));
+    const max = (values: number[]) => values.reduce((a, b) => Math.max(a, b));
+    return { left: min(xs) - line, top: min(ys) - line, right: max(xs) + line, bottom: max(ys) + line };
+  }
+
+  // A PNG of the whole drawing on white, wherever the board is scrolled or zoomed to, without
+  // the grid or anything that marks a selection. Null if there is nothing on the board.
+  public async toPng(): Promise<Blob | null> {
+    const shapes = this.existingShapes
+      .filter((shape) => shape && shape.type && shape.id)
+      .map((shape) => ({ shape, bounds: this.shapeBounds(shape) }))
+      .flatMap(({ shape, bounds }) => (bounds ? [{ shape, bounds }] : []));
+    if (!shapes.length) return null;
+
+    const margin = 20;
+    const all = shapes.map(({ bounds }) => bounds).reduce((a, b) => ({
+      left: Math.min(a.left, b.left),
+      top: Math.min(a.top, b.top),
+      right: Math.max(a.right, b.right),
+      bottom: Math.max(a.bottom, b.bottom)
+    }));
+    const width = all.right - all.left + 2 * margin;
+    const height = all.bottom - all.top + 2 * margin;
+    // Twice the size so it looks sharp, unless that is more than browsers can handle
+    // (Safari on phones stops at 4096 x 4096 pixels in all)
+    const pixelsPerUnit = Math.min(2, 8192 / Math.max(width, height), Math.sqrt((4096 * 4096) / (width * height)));
+    const picture = document.createElement("canvas");
+    picture.width = Math.max(1, Math.floor(width * pixelsPerUnit));
+    picture.height = Math.max(1, Math.floor(height * pixelsPerUnit));
+    const ctx = picture.getContext("2d");
+    if (!ctx) throw new Error("Could not create the picture");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, picture.width, picture.height);
+    ctx.scale(pixelsPerUnit, pixelsPerUnit);
+
+    // Draw with the board's own code, pointed at the picture for a moment
+    const board = { ctx: this.ctx, scale: this.scale, offsetX: this.offsetX, offsetY: this.offsetY, selectedShape: this.selectedShape };
+    try {
+      this.ctx = ctx;
+      this.scale = 1;
+      this.offsetX = margin - all.left;
+      this.offsetY = margin - all.top;
+      this.selectedShape = null;
+      shapes.forEach(({ shape }) => this.drawShape(shape));
+    } finally {
+      Object.assign(this, board);
+    }
+
+    return new Promise((resolve, reject) => {
+      picture.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Could not save the picture"))), "image/png");
+    });
+  }
+
   clearCanvas() {
     // Cancel any pending animation frame
     if (this.animationFrameId) {
@@ -1553,118 +1759,7 @@ export class Game {
       shape && typeof shape === 'object' && shape.type && (shape as any).id
     );
     
-    validShapes.forEach((shape) => {
-      // Apply shape styling
-      const style = shape.style || this.currentStyle;
-      this.ctx.globalAlpha = style.opacity;
-      
-      // Apply stroke style
-      if (this.selectedShape === shape) {
-        this.ctx.strokeStyle = "#FCD34D"; // Yellow for selected
-        this.ctx.lineWidth = 3;
-        this.ctx.setLineDash([5, 5]);
-      } else {
-        this.ctx.strokeStyle = style.strokeColor;
-        this.ctx.lineWidth = style.strokeWidth;
-        this.applyStrokeStyle(this.ctx, style.strokeStyle);
-      }
-
-      if (shape.type === "rect") {
-        const screenPos = this.worldToScreen(shape.x, shape.y);
-        const screenWidth = shape.width * this.scale;
-        const screenHeight = shape.height * this.scale;
-        
-        // Apply gradient or solid fill
-        if (style.gradient && style.gradient.type !== "none") {
-          const gradient = this.applyGradient(this.ctx, shape, style.gradient);
-          if (gradient) {
-            this.ctx.fillStyle = gradient;
-            this.ctx.fillRect(screenPos.x, screenPos.y, screenWidth, screenHeight);
-          }
-        } else {
-          this.ctx.fillStyle = style.fillColor;
-          this.ctx.fillRect(screenPos.x, screenPos.y, screenWidth, screenHeight);
-        }
-        
-        this.ctx.strokeRect(screenPos.x, screenPos.y, screenWidth, screenHeight);
-      } else if (shape.type === "circle") {
-        const screenPos = this.worldToScreen(shape.centerX, shape.centerY);
-        const screenRadius = Math.abs(shape.radius) * this.scale;
-        
-        this.ctx.beginPath();
-        this.ctx.arc(screenPos.x, screenPos.y, screenRadius, 0, Math.PI * 2);
-        
-        // Apply gradient or solid fill
-        if (style.gradient && style.gradient.type !== "none") {
-          const gradient = this.applyGradient(this.ctx, shape, style.gradient);
-          if (gradient) {
-            this.ctx.fillStyle = gradient;
-            this.ctx.fill();
-          }
-        } else {
-          this.ctx.fillStyle = style.fillColor;
-          this.ctx.fill();
-        }
-        
-        this.ctx.stroke();
-        this.ctx.closePath();
-      } else if (shape.type === "line") {
-        const startPos = this.worldToScreen(shape.startX, shape.startY);
-        const endPos = this.worldToScreen(shape.endX, shape.endY);
-        this.ctx.beginPath();
-        this.ctx.moveTo(startPos.x, startPos.y);
-        this.ctx.lineTo(endPos.x, endPos.y);
-        this.ctx.stroke();
-        this.ctx.closePath();
-      } else if (shape.type === "path") {
-        if (shape.points.length > 1) {
-          // Use smooth path drawing for better quality
-          this.drawSmoothPath(shape.points, style);
-        }
-      } else if (shape.type === "text") {
-        const screenPos = this.worldToScreen(shape.x, shape.y);
-        // Keep text size consistent regardless of zoom level
-        const baseFontSize = shape.fontSize || 16;
-        const adjustedFontSize = Math.max(12, baseFontSize / this.scale);
-        
-        // Use text color from style or fallback to shape color
-        const textColor = shape.style?.textColor || shape.color || "#000000";
-        
-        // Use improved text rendering
-        this.renderText(shape.text, screenPos.x, screenPos.y, adjustedFontSize, textColor, 'default');
-        
-        // Draw selection border for text
-        if (this.selectedShape === shape) {
-          const metrics = this.ctx.measureText(shape.text);
-          const textWidth = metrics.width;
-          const textHeight = shape.fontSize * this.scale;
-          
-          this.ctx.strokeStyle = "#FCD34D";
-          this.ctx.lineWidth = 2;
-          this.ctx.strokeRect(
-            screenPos.x - 2, 
-            screenPos.y - 2, 
-            textWidth + 4, 
-            textHeight + 4
-          );
-          
-          // Draw text cursor if typing and blinking
-          if (this.selectedTool === "text" && this.cursorBlink) {
-            const cursorX = screenPos.x + metrics.width;
-            const cursorY = screenPos.y;
-            const cursorHeight = textHeight;
-            
-            this.ctx.strokeStyle = "#FFFFFF"; // White cursor
-            this.ctx.lineWidth = 2;
-            this.ctx.setLineDash([]); // Solid line
-            this.ctx.beginPath();
-            this.ctx.moveTo(cursorX, cursorY);
-            this.ctx.lineTo(cursorX, cursorY + cursorHeight);
-            this.ctx.stroke();
-          }
-        }
-      }
-    });
+    validShapes.forEach((shape) => this.drawShape(shape));
 
     // If drawing a freehand path, render the preview with smooth drawing
     if (this.isDrawingPath && this.currentPathPoints.length > 1) {
