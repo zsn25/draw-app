@@ -59,7 +59,7 @@ export function LiveCursors({ roomId, socket, game, canvasRef }: {
         };
         const onMove = (e: PointerEvent) => {
             const box = canvas.getBoundingClientRect();
-            latest = game.pageToWorld(e.clientX - box.left, e.clientY - box.top);
+            latest = game.screenToWorld(e.clientX - box.left, e.clientY - box.top);
             timer ??= setTimeout(flush, Math.max(0, SEND_EVERY_MS - (Date.now() - lastSent)));
         };
         // For a finger this also fires when it is lifted.
@@ -146,7 +146,7 @@ export function LiveCursors({ roomId, socket, game, canvasRef }: {
                 position.y += (position.targetY - position.y) * step;
                 const element = elements.current.get(id);
                 if (!element) return;
-                const at = game.worldToPage(position.x, position.y);
+                const at = game.worldToScreen(position.x, position.y);
                 element.style.transform = `translate(${at.x}px, ${at.y}px)`;
                 element.style.visibility = "visible";
             });
@@ -166,8 +166,7 @@ export function LiveCursors({ roomId, socket, game, canvasRef }: {
                         else elements.current.delete(id);
                     }}
                     className="absolute left-0 top-0"
-                    // globals.css gives everything a transition, which would make the arrow lag
-                    style={{ visibility: "hidden", transition: "none" }}
+                    style={{ visibility: "hidden" }}
                 >
                     <svg width="18" height="18" viewBox="0 0 18 18" className="block">
                         <path d="M0 0 L5 16 L8.5 9.5 L16 7 Z" fill={color} stroke="white" strokeWidth="1" />

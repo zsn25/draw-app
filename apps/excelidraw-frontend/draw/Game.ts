@@ -130,7 +130,9 @@ export class Game {
   private viewportWidth: number = 0;
   private viewportHeight: number = 0;
   private viewportReady: boolean = false;
-  private windowResizeHandler = () => requestAnimationFrame(() => this.clearCanvas());
+  private resizeObserver = new ResizeObserver(() => {
+    if (this.fitCanvas()) this.clearCanvas();
+  });
 
   // Stable keyboard handlers for add/removeEventListener
   private keyDownHandler!: (e: KeyboardEvent) => void;
@@ -185,10 +187,11 @@ export class Game {
     this.ctx.imageSmoothingEnabled = true;
     this.ctx.imageSmoothingQuality = 'high';
     
-    // Centre the view before anything is drawn or any input is converted to world coordinates
+    // Size the canvas and centre the view before anything is drawn or any input is
+    // converted to world coordinates
+    this.fitCanvas();
     this.syncViewport();
-    // The canvas is resized (and wiped) by its React parent; redraw afterwards
-    window.addEventListener("resize", this.windowResizeHandler);
+    this.resizeObserver.observe(canvas);
 
     this.init();
     this.initHandlers();
@@ -198,7 +201,7 @@ export class Game {
   }
 
   destroy() {
-    window.removeEventListener("resize", this.windowResizeHandler);
+    this.resizeObserver.disconnect();
     // Cancel any pending animation frames
     if (this.animationFrameId) {
       cancelAnimationFrame(this.animationFrameId);
@@ -700,6 +703,17 @@ export class Game {
     }, 10000); // Clean up every 10 seconds
   }
 
+  // Give the canvas as many pixels as it takes up on the page. Any other size is stretched
+  // to fit, and shapes land away from the pointer. Returns whether it changed, which wipes it.
+  private fitCanvas(): boolean {
+    const { clientWidth, clientHeight } = this.canvas;
+    if (!clientWidth || !clientHeight) return false;
+    if (this.canvas.width === clientWidth && this.canvas.height === clientHeight) return false;
+    this.canvas.width = clientWidth;
+    this.canvas.height = clientHeight;
+    return true;
+  }
+
   // World (0, 0) sits at the centre of the canvas. Centre it once, and when the canvas
   // changes size keep the same world point in the middle instead of shifting the drawing.
   private syncViewport() {
@@ -731,27 +745,10 @@ export class Game {
   }
 
   // Convert world coordinates to screen coordinates
-  private worldToScreen(worldX: number, worldY: number): { x: number, y: number } {
+  public worldToScreen(worldX: number, worldY: number): { x: number, y: number } {
     return {
       x: worldX * this.scale + this.offsetX,
       y: worldY * this.scale + this.offsetY
-    };
-  }
-
-  // The canvas can be stretched to fit the page, so a point on the page (relative to the
-  // canvas) isn't always the same number of canvas pixels in. These two allow for that.
-  public pageToWorld(pageX: number, pageY: number): { x: number, y: number } {
-    return this.screenToWorld(
-      pageX * this.canvas.width / (this.canvas.clientWidth || 1),
-      pageY * this.canvas.height / (this.canvas.clientHeight || 1)
-    );
-  }
-
-  public worldToPage(worldX: number, worldY: number): { x: number, y: number } {
-    const { x, y } = this.worldToScreen(worldX, worldY);
-    return {
-      x: x * this.canvas.clientWidth / (this.canvas.width || 1),
-      y: y * this.canvas.clientHeight / (this.canvas.height || 1)
     };
   }
 

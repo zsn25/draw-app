@@ -19,6 +19,7 @@ export function RoomCanvas({roomId}: {roomId: string}) {
     const [connectionError, setConnectionError] = useState<string | null>(null);
     const [retryCount, setRetryCount] = useState(0);
     const retryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+    const wsRef = useRef<WebSocket | null>(null);
 
     const connectWebSocket = () => {
         const token = localStorage.getItem("authToken");
@@ -33,6 +34,7 @@ export function RoomCanvas({roomId}: {roomId: string}) {
         try {
             console.log("Attempting to connect to WebSocket:", getWsUrl());
             const ws = new WebSocket(`${getWsUrl()}?token=${encodeURIComponent(token)}`);
+            wsRef.current = ws;
             
             ws.onopen = () => {
                 console.log("WebSocket connected successfully");
@@ -112,13 +114,34 @@ export function RoomCanvas({roomId}: {roomId: string}) {
             connectWebSocket();
         }, 500);
         
+        // Say goodbye when leaving, so the others' count is right at once: a hosted server can
+        // take 10 seconds to notice a closed connection.
+        const tellRoom = (type: "join_room" | "leave_room") => {
+            const ws = wsRef.current;
+            if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, roomId }));
+        };
+        const onPageHide = () => tellRoom("leave_room");
+        // The browser may keep the page and bring it back, still connected, with the Back button.
+        const onPageShow = (event: PageTransitionEvent) => {
+            if (event.persisted) tellRoom("join_room");
+        };
+        window.addEventListener("pagehide", onPageHide);
+        window.addEventListener("pageshow", onPageShow);
+
         return () => {
             clearTimeout(initTimeout);
             if (retryTimeoutRef.current) {
                 clearTimeout(retryTimeoutRef.current);
             }
-            if (socket) {
-                socket.close(1000, "Component unmounting");
+            window.removeEventListener("pagehide", onPageHide);
+            window.removeEventListener("pageshow", onPageShow);
+            tellRoom("leave_room");
+            const ws = wsRef.current;
+            wsRef.current = null;
+            if (ws) {
+                ws.onopen = null;
+                ws.onclose = null; // closing on purpose, so don't reconnect
+                ws.close(1000, "Component unmounting");
             }
         };
     }, [roomId]);
