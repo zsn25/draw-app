@@ -1187,7 +1187,7 @@ export class Game {
   }
 
   // Put a new, empty text at this place, ready for typing.
-  private startText(worldPos: { x: number; y: number }) {
+  public startText(worldPos: { x: number; y: number }) {
     const textShape: Shape = {
       id: this.generateShapeId(),
       type: "text",
@@ -1206,8 +1206,14 @@ export class Game {
     this.startCursorBlink();
   }
 
+  // Android Chrome keeps its keyboard closed when the page takes over the touch. A tap with the
+  // Text tool is therefore left to the browser, which lands it on the text field.
+  private isTextTap(e: TouchEvent) {
+    return this.selectedTool === "text" && !this.pinch && e.touches.length <= 1;
+  }
+
   touchStartHandler = (e: TouchEvent) => {
-    e.preventDefault();
+    if (!this.isTextTap(e)) e.preventDefault();
     console.log('Touch start:', e.touches.length, 'touches');
     
     // A second finger: zoom and move the board, whatever the tool
@@ -1311,6 +1317,8 @@ export class Game {
   };
 
   touchMoveHandler = (e: TouchEvent) => {
+    // A finger is never quite still during a tap
+    if (this.isTextTap(e)) return;
     e.preventDefault();
     
     if (this.pinch) {
@@ -1399,7 +1407,7 @@ export class Game {
   };
 
   touchEndHandler = (e: TouchEvent) => {
-    e.preventDefault();
+    if (!this.isTextTap(e)) e.preventDefault();
     console.log('Touch end, isDrawingPath:', this.isDrawingPath, 'isDraggingShape:', this.isDraggingShape, 'isDrawingShape:', this.isDrawingShape);
     
     this.clicked = false;
@@ -1419,7 +1427,8 @@ export class Game {
         const shape = this.getShapeAtPosition(at.x, at.y);
         if (shape) this.removeShape(shape.id);
       } else if (this.selectedTool === "text") {
-        this.startText(at);
+        // Puts the text field under the finger just before the tap lands. It starts the text.
+        this.canvas.dispatchEvent(new CustomEvent('textTap', { detail: { at, ...this.worldToScreen(at.x, at.y) } }));
       } else if (this.selectedTool === "colorpicker") {
         this.pickColors(at);
       }

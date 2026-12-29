@@ -526,9 +526,15 @@ test("on a phone, the Text tool opens a field to type in", async ({ browser }) =
     const typing = () => page.evaluate(() => document.activeElement?.matches("input, textarea") ?? false);
     await page.getByRole("button", { name: "Text", exact: true }).tap();
 
-    // Phones only show their keyboard for a field that has the focus.
+    // Phones only show their keyboard for a field that has the focus. Android Chrome also wants
+    // the tap itself to land on it, not a script to move the focus there.
+    await page.evaluate(() => {
+        addEventListener("mousedown", (e) => { (window as any).tapped = (e.target as Element).tagName; }, true);
+    });
+    const tapped = () => page.evaluate(() => (window as any).tapped);
     await tapBoard(100, 300);
-    expect(await typing()).toBe(true);
+    await expect.poll(typing).toBe(true);
+    expect(await tapped()).toBe("INPUT");
     // It should be where the text goes, as phones scroll it into view above the keyboard.
     const field = (await page.locator("input:focus, textarea:focus").boundingBox())!;
     expect(Math.abs(field.x - (box.x + 100))).toBeLessThan(20);
@@ -536,6 +542,11 @@ test("on a phone, the Text tool opens a field to type in", async ({ browser }) =
 
     // Phone keyboards insert whole words, often without telling which keys were pressed.
     await page.keyboard.insertText("Hello");
+    // Tapping the text again goes on with it, which also brings back a keyboard that was closed.
+    await tapBoard(110, 305);
+    await page.waitForTimeout(300);
+    expect(await tapped()).toBe("INPUT");
+    expect(await typing()).toBe(true);
     await page.keyboard.insertText(" phonee");
     await page.keyboard.press("Backspace");
     await expect.poll(texts).toEqual(["Hello phone"]);
@@ -544,6 +555,7 @@ test("on a phone, the Text tool opens a field to type in", async ({ browser }) =
 
     // Closing the keyboard ends typing as well, and a text left empty doesn't stay.
     await tapBoard(100, 400);
+    await expect.poll(typing).toBe(true);
     await page.keyboard.insertText("Second");
     await tapBoard(100, 480);
     await expect.poll(async () => (await texts()).length).toBe(3);

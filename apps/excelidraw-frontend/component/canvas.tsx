@@ -51,6 +51,8 @@ export function Canvas({
     const [currentTextShapeId, setCurrentTextShapeId] = useState<string | null>(null);
     const [textInput, setTextInput] = useState('');
     const textFieldRef = useRef<HTMLInputElement>(null);
+    // Where a tap is about to start a text, on the board
+    const textTapRef = useRef<{ x: number; y: number } | null>(null);
     
     // Live AI Shape Recognition
     const [liveAIShape, setLiveAIShape] = useState(false);
@@ -278,6 +280,29 @@ export function Canvas({
 
     // Listen for text edit events from Game.ts
     useEffect(() => {
+        // Taps and clicks go through the text field, except where it is wanted
+        const placeTextField = (x: number, y: number) => {
+            const field = textFieldRef.current;
+            if (!field) return;
+            field.style.left = `${x - 12}px`;
+            field.style.top = `${y - 12}px`;
+            field.style.pointerEvents = 'auto';
+        };
+        const removeTextField = () => {
+            textTapRef.current = null;
+            if (textFieldRef.current) textFieldRef.current.style.pointerEvents = 'none';
+        };
+
+        let tapTimeout: ReturnType<typeof setTimeout>;
+        const handleTextTap = (event: Event) => {
+            const { at, x, y } = (event as CustomEvent).detail;
+            textTapRef.current = at;
+            placeTextField(x, y);
+            // The finger slid or stayed too long, so no tap follows
+            clearTimeout(tapTimeout);
+            tapTimeout = setTimeout(() => { if (textTapRef.current) removeTextField(); }, 700);
+        };
+
         const handleTextEdit = (event: CustomEvent) => {
             const { shapeId, text, x, y } = event.detail;
             setCurrentTextShapeId(shapeId);
@@ -286,20 +311,17 @@ export function Canvas({
             if (game) {
                 game.startCursorBlink();
             }
-            // Phones open their keyboard only for a field that gets the focus during the tap,
-            // and scroll to where that field is
-            const field = textFieldRef.current;
-            if (field) {
-                field.style.left = `${x}px`;
-                field.style.top = `${y}px`;
-                field.focus();
-            }
+            // Phones scroll to where the field is
+            textTapRef.current = null;
+            placeTextField(x, y);
+            textFieldRef.current?.focus();
         };
 
         const handleTypingFinished = () => {
             setIsTyping(false);
             setCurrentTextShapeId(null);
             setTextInput('');
+            removeTextField();
             textFieldRef.current?.blur();
         };
 
@@ -313,10 +335,13 @@ export function Canvas({
         };
 
         if (canvasRef.current) {
+            canvasRef.current.addEventListener('textTap', handleTextTap);
             canvasRef.current.addEventListener('textEdit', handleTextEdit as EventListener);
             canvasRef.current.addEventListener('colorPicked', handleColorPicked as EventListener);
             canvasRef.current.addEventListener('typingFinished', handleTypingFinished);
             return () => {
+                clearTimeout(tapTimeout);
+                canvasRef.current?.removeEventListener('textTap', handleTextTap);
                 canvasRef.current?.removeEventListener('textEdit', handleTextEdit as EventListener);
                 canvasRef.current?.removeEventListener('colorPicked', handleColorPicked as EventListener);
                 canvasRef.current?.removeEventListener('typingFinished', handleTypingFinished);
@@ -630,9 +655,13 @@ export function Canvas({
                     onKeyDown={(e) => {
                         // Enter can also mean choosing a word from the keyboard's suggestions
                         if ((e.key === 'Enter' && !e.nativeEvent.isComposing) || e.key === 'Escape') game?.finishTyping();
+                        // The board shows the cursor at the end of the text, so it stays there
+                        if (['ArrowLeft', 'ArrowUp', 'Home'].includes(e.key)) e.preventDefault();
                     }}
+                    onFocus={() => { if (textTapRef.current) game?.startText(textTapRef.current); }}
+                    onClick={(e) => e.currentTarget.setSelectionRange(textInput.length, textInput.length)}
                     onBlur={() => game?.finishTyping()}
-                    className="absolute w-8 h-6 p-0 border-0 text-base opacity-0 pointer-events-none"
+                    className="absolute min-w-48 [field-sizing:content] h-10 p-0 border-0 text-base opacity-0 pointer-events-none touch-none"
                 />
 
                 {/* Above the drawing, below the toolbars */}
