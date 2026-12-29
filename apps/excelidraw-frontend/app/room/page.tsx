@@ -4,6 +4,7 @@ import { AI_ENABLED, getBackendUrl, getCanvasPath } from '@/config';
 import  {useRouter}from 'next/navigation';
 import { PenLine, Brain, Sparkles } from 'lucide-react';
 import axios from 'axios';
+import { SignOutButton } from '@/component/SignOutButton';
 
 function Home() {
         const Router = useRouter();
@@ -78,7 +79,8 @@ function Home() {
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-      <div className="max-w-md w-full space-y-8 bg-white p-8 rounded-xl shadow-lg">
+      <div className="relative max-w-md w-full space-y-8 bg-white p-8 rounded-xl shadow-lg">
+        <SignOutButton className="absolute top-3 right-3 flex items-center space-x-1.5 px-2 py-1.5 rounded-md text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 transition-colors" />
         <div className="text-center">
           <div className="flex justify-center">
             <PenLine className="h-12 w-12 text-indigo-600" />

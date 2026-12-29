@@ -123,8 +123,15 @@ export function RoomCanvas({roomId}: {roomId: string}) {
         const onPageHide = () => tellRoom("leave_room");
         // The browser may keep the page and bring it back, still connected, with the Back button.
         const onPageShow = (event: PageTransitionEvent) => {
-            if (event.persisted) tellRoom("join_room");
+            if (!event.persisted) return;
+            if (localStorage.getItem("authToken")) tellRoom("join_room");
+            else sendToSignIn(roomId, false);
         };
+        // Signing out in one tab closes the boards in the others.
+        const onStorage = (event: StorageEvent) => {
+            if (event.key === "authToken" && event.newValue === null) sendToSignIn(roomId, false);
+        };
+        window.addEventListener("storage", onStorage);
         window.addEventListener("pagehide", onPageHide);
         window.addEventListener("pageshow", onPageShow);
 
@@ -135,6 +142,7 @@ export function RoomCanvas({roomId}: {roomId: string}) {
             }
             window.removeEventListener("pagehide", onPageHide);
             window.removeEventListener("pageshow", onPageShow);
+            window.removeEventListener("storage", onStorage);
             tellRoom("leave_room");
             const ws = wsRef.current;
             wsRef.current = null;
