@@ -420,6 +420,33 @@ test("the sign-up page tells every password rule before you press the button", a
     for (const bad of ["Abcdef!", "abcdefg!", "ABCDEFG!", "Abcdefgh"]) expect(accepted(bad), bad).toBe(false);
 });
 
+test("a board that doesn't exist says so instead of opening empty", async ({ page }) => {
+    const user = await newUser();
+    await page.goto("/");
+    await page.evaluate((token) => localStorage.setItem("authToken", token), user.token);
+    const message = page.getByRole("heading", { name: "This board doesn't exist" });
+
+    // By typing its number
+    await page.goto("/room");
+    await page.locator("form input").fill("2147483000");
+    await page.getByRole("button", { name: "Join Room" }).click();
+    await expect(message).toBeVisible();
+    await expect(page.locator("canvas")).toHaveCount(0);
+    await page.getByRole("link", { name: "Go to rooms" }).click();
+    await page.waitForURL("**/room");
+
+    // By a link that is wrong
+    for (const wrong of ["not-a-number", "99999999999999"]) {
+        await page.goto(`/canvas/${wrong}`);
+        await expect(message).toBeVisible();
+    }
+
+    // A board that does exist opens as usual afterwards.
+    await page.goto(`/canvas/${await newRoom(user.token)}`);
+    await openBoard(page);
+    await expect(message).toHaveCount(0);
+});
+
 test("a small note tells the others who is drawing, and covers nothing", async ({ page, browser }) => {
     const { user, roomId } = await openNewBoard(page);
     const otherContext = await browser.newContext({ viewport: { width: 390, height: 780 } });
