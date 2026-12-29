@@ -75,11 +75,27 @@ type Shape =
       style?: ShapeStyle;
     };
 
+// One shape before and after something this person did. Null: it wasn't there.
+type Change = { id: string; from: Shape | null; to: Shape | null };
+
+type ChangeType = "draw" | "edit_shape" | "erase";
+
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const same = (a: Shape | null, b: Shape | null) => JSON.stringify(a) === JSON.stringify(b);
+
 export class Game {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   public existingShapes: Shape[];
-  private historyStack: Shape[][] = [];
+  // What this person did, newest last. Each step is everything one action changed.
+  private undoSteps: Change[][] = [];
+  private redoSteps: Change[][] = [];
+  // The shape being moved or resized, as it was before
+  private editedFrom: Shape | null = null;
+  // The text being typed. It becomes one step when it is finished.
+  private typingId: string | null = null;
+  // Changes of our own that the server hasn't sent back yet, by shape
+  private sentChanges = new Map<string, { type: ChangeType; json: string; at: number }[]>();
   private roomId: string;
   private clicked: boolean;
   private startX = 0;
@@ -457,6 +473,147 @@ export class Game {
     this.cursorBlink = false;
   }
 
+  private shapeNow(id: string): Shape | null {
+    return this.existingShapes.find((shape) => shape.id === id) ?? null;
+  }
+
+  // Make a shape look like this, or remove it (null), here and for everyone else.
+  private setShape(id: string, shape: Shape | null) {
+    const isNew = !this.shapeNow(id);
+    if (!shape) {
+      this.existingShapes = this.existingShapes.filter((s) => s.id !== id);
+      if (this.selectedShape?.id === id) this.selectedShape = null;
+      this.sendChange("erase", id, null);
+    } else if (isNew) {
+      this.existingShapes.push(shape);
+      this.sendChange("draw", id, shape);
+    } else {
+      this.replaceShape(shape);
+      this.sendEdit(shape, false);
+    }
+    this.clearCanvas();
+  }
+
+  private replaceShape(shape: Shape) {
+    this.existingShapes = this.existingShapes.map((s) => (s.id === shape.id ? shape : s));
+    if (this.selectedShape?.id === shape.id) this.selectedShape = shape;
+  }
+
+  private addShape(shape: Shape) {
+    this.setShape(shape.id, shape);
+    this.record([{ id: shape.id, from: null, to: shape }]);
+  }
+
+  private removeShape(id: string) {
+    this.finishTyping();
+    const from = this.shapeNow(id);
+    if (!from) return;
+    this.setShape(id, null);
+    this.record([{ id, from, to: null }]);
+  }
+
+  // Share a change to a shape that is on the board already.
+  public sendEdit(shape: Shape, isDragging: boolean) {
+    this.sendChange("edit_shape", shape.id, shape, { isDragging });
+  }
+
+  private sendChange(type: ChangeType, id: string, shape: Shape | null, extra: object = {}) {
+    const sent = this.sentChanges.get(id) ?? [];
+    sent.push({ type, json: JSON.stringify(shape), at: Date.now() });
+    this.sentChanges.set(id, sent);
+    this.socket.send(JSON.stringify({ type, ...(shape ? { shape } : { shapeId: id }), roomId: this.roomId, ...extra }));
+  }
+
+  // The server sends every change to everyone, including back to whoever made it. While changes
+  // of our own to a shape are on their way, anything that arrives first is about to be replaced
+  // by them, except that an edit doesn't bring back a shape someone else has erased.
+  private isOutdated(type: ChangeType, id: string, shape: Shape | null): boolean {
+    const json = JSON.stringify(shape);
+    // A change that never came back must not hold up the others' for good
+    const sent = (this.sentChanges.get(id) ?? []).filter(({ at }) => Date.now() - at < 10_000);
+    const own = sent.findIndex((change) => change.type === type && change.json === json);
+    if (own !== -1) sent.splice(own, 1);
+    if (sent.length) this.sentChanges.set(id, sent);
+    else this.sentChanges.delete(id);
+    if (own !== -1 || type === "edit_shape") return sent.length > 0;
+    return sent.some((change) => change.type === (type === "erase" ? "draw" : "erase"));
+  }
+
+  // The end of moving or resizing the selected shape.
+  private finishEdit() {
+    const shape = this.selectedShape;
+    const from = this.editedFrom;
+    this.editedFrom = null;
+    if (!shape) return;
+    this.sendEdit(shape, false);
+    if (from?.id === shape.id) this.record([{ id: shape.id, from, to: shape }]);
+  }
+
+  // The end of typing a text, which makes all of it one step.
+  public finishTyping() {
+    const id = this.typingId;
+    if (!id) return;
+    this.typingId = null;
+    this.stopCursorBlink();
+    const shape = this.shapeNow(id);
+    if (shape?.type === "text" && shape.text.trim()) this.record([{ id, from: null, to: shape }]);
+    this.canvas.dispatchEvent(new CustomEvent('typingFinished'));
+  }
+
+  private record(changes: Change[]) {
+    const step = changes.filter(({ from, to }) => !same(from, to));
+    if (!step.length) return;
+    this.undoSteps.push(copy(step));
+    if (this.undoSteps.length > 100) this.undoSteps.shift();
+    this.redoSteps = [];
+    this.announceHistory();
+  }
+
+  private announceHistory() {
+    this.canvas.dispatchEvent(new CustomEvent('historyChanged', {
+      detail: { canUndo: this.undoSteps.length > 0, canRedo: this.redoSteps.length > 0 }
+    }));
+  }
+
+  public undo() {
+    this.stopDrawing();
+    this.replay(this.undoSteps, this.redoSteps, "to", "from");
+  }
+
+  public redo() {
+    this.stopDrawing();
+    this.replay(this.redoSteps, this.undoSteps, "from", "to");
+  }
+
+  // Take the newest step and put its shapes back. A shape that isn't how this person left it was
+  // changed by someone else since, so it is left alone, and so is a step with only such shapes.
+  private replay(steps: Change[][], opposite: Change[][], left: "from" | "to", wanted: "from" | "to") {
+    let step: Change[] | undefined;
+    while ((step = steps.pop())) {
+      const possible = step.filter((change) => same(this.shapeNow(change.id), change[left]));
+      possible.forEach((change) => this.setShape(change.id, copy(change[wanted])));
+      if (possible.length) {
+        opposite.push(possible);
+        break;
+      }
+    }
+    this.announceHistory();
+  }
+
+  // Finish what is still going on, for example when the mouse was let go outside the board.
+  private stopDrawing() {
+    this.finishTyping();
+    if (this.isDraggingShape || this.isResizing) this.finishEdit();
+    this.clicked = false;
+    this.isDragging = false;
+    this.isDraggingShape = false;
+    this.isResizing = false;
+    this.resizingHandle = null;
+    this.isDrawingPath = false;
+    this.isDrawingShape = false;
+    this.currentPathPoints = [];
+  }
+
   // Copy selected shapes to clipboard
   copyShapes() {
     if (this.selectedShape) {
@@ -469,9 +626,7 @@ export class Game {
   cutShapes() {
     if (this.selectedShape) {
       this.copyShapes();
-      this.existingShapes = this.existingShapes.filter(shape => shape.id !== this.selectedShape!.id);
-      this.selectedShape = null;
-      this.clearCanvas();
+      this.removeShape(this.selectedShape.id);
       console.log('Cut shape from canvas');
     }
   }
@@ -479,7 +634,8 @@ export class Game {
   // Paste shapes from clipboard
   pasteShapes(x: number, y: number) {
     if (this.clipboardShapes.length === 0) return;
-    
+
+    this.finishTyping();
     this.isPasting = true;
     const pastedShapes: Shape[] = [];
     
@@ -535,14 +691,10 @@ export class Game {
     this.clearCanvas();
     
     // Send pasted shapes to other users
-    pastedShapes.forEach(shape => {
-      this.socket.send(JSON.stringify({
-        type: "draw",
-        shape: shape,
-        roomId: this.roomId
-      }));
-    });
+    pastedShapes.forEach((shape) => this.sendChange("draw", shape.id, shape));
     
+    this.record(pastedShapes.map((shape) => ({ id: shape.id, from: null, to: shape })));
+
     console.log('Pasted', pastedShapes.length, 'shapes');
     this.isPasting = false;
   }
@@ -852,15 +1004,15 @@ export class Game {
         } else if (message.type === "edit_shape") {
           const updatedShape = message.shape;
           if (updatedShape && updatedShape.type && updatedShape.id) {
-            const index = this.existingShapes.findIndex(s => s.id === updatedShape.id);
-            if (index !== -1) {
-              this.existingShapes[index] = updatedShape;
-              this.clearCanvas();
-            }
+            if (this.isOutdated("edit_shape", updatedShape.id, updatedShape)) return;
+            if (same(this.shapeNow(updatedShape.id), updatedShape)) return;
+            this.replaceShape(updatedShape);
+            this.clearCanvas();
           }
         } else if (message.type === "draw") {
           const newShape = message.shape;
           if (newShape && newShape.type && newShape.id) {
+            if (this.isOutdated("draw", newShape.id, newShape)) return;
             // Check if shape already exists to prevent duplicates
             if (!this.existingShapes.find(s => s.id === newShape.id)) {
               this.existingShapes.push(newShape);
@@ -870,7 +1022,9 @@ export class Game {
         } else if (message.type === "erase") {
           const shapeId = message.shapeId;
           if (typeof shapeId === 'string') {
+            if (this.isOutdated("erase", shapeId, null)) return;
             this.existingShapes = this.existingShapes.filter(s => s.id !== shapeId);
+            if (this.selectedShape?.id === shapeId) this.selectedShape = null;
             this.clearCanvas();
           }
         }
@@ -878,25 +1032,19 @@ export class Game {
         console.error("Error processing WebSocket message:", error);
       }
     };
-
-    window.addEventListener("keydown", (e) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "z") {
-        if (this.historyStack.length > 0) {
-          const previousState = this.historyStack.pop()!;
-          // Ensure the previous state is valid
-          if (Array.isArray(previousState)) {
-            this.existingShapes = previousState.filter(shape => 
-              shape && typeof shape === 'object' && shape.type && (shape as any).id
-            );
-            this.clearCanvas();
-          }
-        }
-      }
-    });
   }
 
   initKeyboardHandlers() {
     this.keyDownHandler = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField = !!target?.closest?.("input, textarea, [contenteditable]");
+      const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y") && !inField) {
+        e.preventDefault();
+        if (key === "y" || e.shiftKey) this.redo();
+        else this.undo();
+        return;
+      }
       switch (e.key) {
         case "0":
           if (e.ctrlKey || e.metaKey) {
@@ -1017,6 +1165,7 @@ export class Game {
       this.currentTouchX = x;
       this.currentTouchY = y;
       this.clicked = true;
+      this.finishTyping();
       
       const worldPos = this.screenToWorld(x, y);
       
@@ -1034,9 +1183,7 @@ export class Game {
         const shape = this.getShapeAtPosition(worldPos.x, worldPos.y);
         if (shape) {
           console.log('Erasing shape:', shape.type);
-          this.existingShapes = this.existingShapes.filter(s => s.id !== shape.id);
-          this.clearCanvas();
-          this.socket.send(JSON.stringify({ type: "erase", shapeId: shape.id, roomId: this.roomId }));
+          this.removeShape(shape.id);
         }
         return;
       }
@@ -1055,17 +1202,9 @@ export class Game {
           style: { ...this.currentStyle }
         };
         
-        this.historyStack.push([...this.existingShapes]);
-        this.existingShapes.push(textShape);
         this.selectedShape = textShape;
-        this.clearCanvas();
-        
-        // Send to other users
-        this.socket.send(JSON.stringify({ 
-          type: "draw", 
-          shape: textShape, 
-          roomId: this.roomId 
-        }));
+        this.typingId = textShape.id;
+        this.setShape(textShape.id, textShape);
         
         // Emit event for text editing
         this.canvas.dispatchEvent(new CustomEvent('textEdit', { 
@@ -1085,7 +1224,8 @@ export class Game {
         this.resizingHandle = resizeHandle.handle;
         this.resizeStartX = worldPos.x;
         this.resizeStartY = worldPos.y;
-        this.originalShape = JSON.parse(JSON.stringify(resizeHandle.shape)); // Deep copy
+        this.originalShape = copy(resizeHandle.shape);
+        this.editedFrom = copy(resizeHandle.shape);
         return;
       }
 
@@ -1094,6 +1234,7 @@ export class Game {
       if (shape) {
         console.log('Touching existing shape:', shape.type);
         this.selectedShape = shape;
+        this.editedFrom = copy(shape);
         this.isDragging = true;
         this.isDraggingShape = true;
         
@@ -1163,12 +1304,7 @@ export class Game {
         this.clearCanvas();
         
         // Send resize update to other users
-        this.socket.send(JSON.stringify({
-          type: "edit_shape",
-          shape: this.selectedShape,
-          roomId: this.roomId,
-          isDragging: true
-        }));
+        this.sendEdit(this.selectedShape, true);
         return;
       }
       
@@ -1212,12 +1348,7 @@ export class Game {
           this.selectedShape.y = worldPos.y - this.dragOffsetY;
         }
         
-        this.socket.send(JSON.stringify({
-          type: "edit_shape",
-          shape: this.selectedShape,
-          roomId: this.roomId,
-          isDragging: true
-        }));
+        this.sendEdit(this.selectedShape, true);
         
         this.clearCanvas();
       } else if (this.isDrawingShape && !this.isPanning && !this.isDraggingShape) {
@@ -1256,12 +1387,7 @@ export class Game {
       
       // Send final resize update
       if (this.selectedShape) {
-        this.socket.send(JSON.stringify({
-          type: "edit_shape",
-          shape: this.selectedShape,
-          roomId: this.roomId,
-          isDragging: false
-        }));
+        this.finishEdit();
       }
       return;
     }
@@ -1276,10 +1402,7 @@ export class Game {
           points: [...this.currentPathPoints]
         };
         console.log('Finished drawing path with', this.currentPathPoints.length, 'points');
-        this.historyStack.push([...this.existingShapes]);
-        this.existingShapes.push(shape);
-        this.clearCanvas();
-        this.socket.send(JSON.stringify({ type: "draw", shape, roomId: this.roomId }));
+        this.addShape(shape);
       }
       this.currentPathPoints = [];
       return;
@@ -1290,12 +1413,7 @@ export class Game {
       this.isDraggingShape = false;
       
       if (this.selectedShape) {
-        this.socket.send(JSON.stringify({
-          type: "edit_shape",
-          shape: this.selectedShape,
-          roomId: this.roomId,
-          isDragging: false
-        }));
+        this.finishEdit();
       }
       return;
     }
@@ -1348,15 +1466,7 @@ export class Game {
       
       if (shape) {
         console.log('Created shape:', shape.type, shape);
-        this.historyStack.push([...this.existingShapes]);
-        this.existingShapes.push(shape);
-        this.clearCanvas();
-        
-        this.socket.send(JSON.stringify({
-          type: "draw",
-          shape,
-          roomId: this.roomId
-        }));
+        this.addShape(shape);
       }
       this.isDrawingShape = false;
     }
@@ -1823,6 +1933,10 @@ export class Game {
 
     if (e.button === 0) { // Left click
       const worldPos = this.screenToWorld(x, y);
+      this.finishTyping();
+
+      // The click that follows erases the shape; it must not be moved as well
+      if (this.selectedTool === "erase") return;
 
       // Start freehand path if pencil selected
       if (this.selectedTool === "pencil") {
@@ -1874,17 +1988,9 @@ export class Game {
           style: { ...this.currentStyle }
         };
         
-        this.historyStack.push([...this.existingShapes]);
-        this.existingShapes.push(textShape);
         this.selectedShape = textShape;
-        this.clearCanvas();
-        
-        // Send to other users
-        this.socket.send(JSON.stringify({ 
-          type: "draw", 
-          shape: textShape, 
-          roomId: this.roomId 
-        }));
+        this.typingId = textShape.id;
+        this.setShape(textShape.id, textShape);
         
         // Emit event for text editing
         this.canvas.dispatchEvent(new CustomEvent('textEdit', { 
@@ -1905,7 +2011,8 @@ export class Game {
         this.resizingHandle = resizeHandle.handle;
         this.resizeStartX = worldPos.x;
         this.resizeStartY = worldPos.y;
-        this.originalShape = JSON.parse(JSON.stringify(resizeHandle.shape)); // Deep copy
+        this.originalShape = copy(resizeHandle.shape);
+        this.editedFrom = copy(resizeHandle.shape);
         this.canvas.style.cursor = "nw-resize";
         return;
       }
@@ -1914,6 +2021,7 @@ export class Game {
       
       if (shape) {
         this.selectedShape = shape;
+        this.editedFrom = copy(shape);
         this.isDragging = true;
         this.isDraggingShape = true;
 
@@ -1967,12 +2075,7 @@ export class Game {
         
         // Send final resize update
         if (this.selectedShape) {
-          this.socket.send(JSON.stringify({
-            type: "edit_shape",
-            shape: this.selectedShape,
-            roomId: this.roomId,
-            isDragging: false
-          }));
+          this.finishEdit();
         }
         return;
       }
@@ -1987,10 +2090,7 @@ export class Game {
             points: [...this.currentPathPoints],
             style: { ...this.currentStyle }
           };
-          this.historyStack.push([...this.existingShapes]);
-          this.existingShapes.push(shape);
-          this.clearCanvas();
-          this.socket.send(JSON.stringify({ type: "draw", shape, roomId: this.roomId }));
+          this.addShape(shape);
         }
         this.currentPathPoints = [];
         return;
@@ -2002,12 +2102,7 @@ export class Game {
         
         // Send final position update when dragging stops
         if (this.selectedShape) {
-          this.socket.send(JSON.stringify({
-            type: "edit_shape",
-            shape: this.selectedShape,
-            roomId: this.roomId,
-            isDragging: false
-          }));
+          this.finishEdit();
         }
         return;
       }
@@ -2057,15 +2152,7 @@ export class Game {
 
       if (!shape) return;
 
-      this.historyStack.push([...this.existingShapes]);
-      this.existingShapes.push(shape);
-      this.clearCanvas();
-
-      this.socket.send(JSON.stringify({
-        type: "draw",
-        shape,
-        roomId: this.roomId
-      }));
+      this.addShape(shape);
     } else if (e.button === 2) { // Right click
       this.isPanning = false;
       this.canvas.style.cursor = "crosshair";
@@ -2084,12 +2171,7 @@ export class Game {
       this.clearCanvas();
       
       // Send resize update to other users
-      this.socket.send(JSON.stringify({
-        type: "edit_shape",
-        shape: this.selectedShape,
-        roomId: this.roomId,
-        isDragging: true
-      }));
+      this.sendEdit(this.selectedShape, true);
       return;
     }
 
@@ -2132,12 +2214,7 @@ export class Game {
         const dy = worldPos.y - this.dragOffsetY - this.selectedShape.points[0].y;
         this.selectedShape.points = this.selectedShape.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
       }
-      this.socket.send(JSON.stringify({
-        type: "edit_shape",
-        shape: this.selectedShape,
-        roomId: this.roomId,
-        isDragging: true
-      }));
+      this.sendEdit(this.selectedShape, true);
 
       this.clearCanvas();
       return;
@@ -2232,15 +2309,7 @@ export class Game {
       if (shape) {
         if (this.selectedTool === "erase") {
           // Erase the shape
-          this.existingShapes = this.existingShapes.filter(s => s.id !== shape.id);
-          this.clearCanvas();
-          
-          // Send erase message to other users
-          this.socket.send(JSON.stringify({
-            type: "erase",
-            shapeId: shape.id,
-            roomId: this.roomId
-          }));
+          this.removeShape(shape.id);
         } else {
           // Select the shape for editing
           this.selectedShape = shape;
