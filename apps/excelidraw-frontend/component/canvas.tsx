@@ -693,35 +693,40 @@ export function Canvas({
                 </div>
 
                 {/* Mobile Color Panel - Top Right */}
-                <div className="absolute top-4 right-4 bg-white/95 backdrop-blur-md rounded-2xl p-3 border border-gray-200/60 shadow-lg">
-                    <div className="flex items-center space-x-2 mb-2">
-                        <button
-                            onClick={() => setShowColorPopup(!showColorPopup)}
-                            className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
-                            title="Colors"
-                        >
-                            <Palette size={16} />
-                        </button>
-                        <div className="flex items-center space-x-1">
-                            <div className="w-4 h-4 rounded border border-gray-300" style={{ backgroundColor: strokeColor }}></div>
-                            <div className="w-4 h-4 rounded border border-gray-300" style={{ backgroundColor: fillColor }}></div>
+                <div className="absolute top-4 right-4 flex flex-col items-end space-y-2 pointer-events-none">
+                    <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-2xl p-3 border border-gray-200/60 shadow-lg">
+                        <div className="flex items-center space-x-2 mb-2">
+                            <button
+                                onClick={() => setShowColorPopup(!showColorPopup)}
+                                className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+                                title="Colors"
+                            >
+                                <Palette size={16} />
+                            </button>
+                            <div className="flex items-center space-x-1">
+                                <div className="w-4 h-4 rounded border border-gray-300" style={{ backgroundColor: strokeColor }}></div>
+                                <div className="w-4 h-4 rounded border border-gray-300" style={{ backgroundColor: fillColor }}></div>
+                            </div>
+                        </div>
+                    
+                        {/* Quick Color Palette */}
+                        <div className="grid grid-cols-4 gap-1">
+                            {['#1976D2', '#1565C0', '#0D47A1', '#1E88E5', '#2196F3', '#42A5F5', '#64B5F6', '#90CAF9'].map((color, index) => (
+                                <button
+                                    key={`quick-${color}-${index}`}
+                                    onClick={() => setStrokeColor(color)}
+                                    className={`w-6 h-6 rounded border transition-all duration-200 hover:scale-110 ${
+                                        strokeColor === color ? 'border-gray-900 ring-2 ring-gray-900 ring-offset-1' : 'border-gray-300 hover:border-gray-400'
+                                    }`}
+                                    style={{ backgroundColor: color }}
+                                    title={color}
+                                />
+                            ))}
                         </div>
                     </div>
-                    
-                    {/* Quick Color Palette */}
-                    <div className="grid grid-cols-4 gap-1">
-                        {['#1976D2', '#1565C0', '#0D47A1', '#1E88E5', '#2196F3', '#42A5F5', '#64B5F6', '#90CAF9'].map((color, index) => (
-                            <button
-                                key={`quick-${color}-${index}`}
-                                onClick={() => setStrokeColor(color)}
-                                className={`w-6 h-6 rounded border transition-all duration-200 hover:scale-110 ${
-                                    strokeColor === color ? 'border-gray-900 ring-2 ring-gray-900 ring-offset-1' : 'border-gray-300 hover:border-gray-400'
-                                }`}
-                                style={{ backgroundColor: color }}
-                                title={color}
-                            />
-                        ))}
-                    </div>
+
+                    {/* Below the colors, so it covers no buttons */}
+                    <DrawingIndicator roomId={roomId} socket={socket} />
                 </div>
 
                 {/* Mobile Action Buttons - Top Left */}
@@ -1057,9 +1062,6 @@ export function Canvas({
                     </div>
                 )}
             </div>
-            
-            {/* Drawing Indicator */}
-            <DrawingIndicator roomId={roomId} socket={socket} />
         </div>
     );
 }

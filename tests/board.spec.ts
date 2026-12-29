@@ -343,6 +343,33 @@ async function dragOnBoard(page: Page, from: { x: number; y: number }, to: { x: 
     await page.mouse.up();
 }
 
+test("a small note tells the others who is drawing, and covers nothing", async ({ page, browser }) => {
+    const { user, roomId } = await openNewBoard(page);
+    const otherContext = await browser.newContext({ viewport: { width: 390, height: 780 } });
+    const other = await otherContext.newPage();
+    await openNewBoard(other, roomId);
+    await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+    const note = other.getByText(`${user.name} is drawing`, { exact: true });
+    await dragOnBoard(page, { x: 200, y: 100 }, { x: 300, y: 200 });
+    await expect(note).toBeVisible();
+    const covered = await other.evaluate(() => [...document.querySelectorAll("button")].filter((button) => {
+        const box = button.getBoundingClientRect();
+        return !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    }).map((button) => button.title || button.ariaLabel || button.textContent));
+    expect(covered).toEqual([]);
+
+    // Still drawing: the note stays for as long as new shapes keep coming.
+    await page.waitForTimeout(2000);
+    await dragOnBoard(page, { x: 200, y: 250 }, { x: 300, y: 300 });
+    await page.waitForTimeout(2000);
+    await expect(note).toBeVisible();
+    // Nobody needs to be told that they are drawing themselves.
+    await expect(page.getByText(user.name)).toHaveCount(0);
+    await expect(page.getByText("Active Drawing")).toHaveCount(0);
+    await expect(note).toHaveCount(0);
+    await otherContext.close();
+});
+
 /** Whether a shape is drawn at a point of the board. Shapes are filled light blue. */
 function filledAt(page: Page, point: { x: number; y: number }) {
     return page.locator("canvas").evaluate((canvas, { x, y }) => {
