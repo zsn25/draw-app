@@ -5,6 +5,10 @@ import { initDraw } from "@/draw";
 import { useEffect, useRef, useState } from "react";
 import {Canvas } from "./canvas";
 import { Wifi, WifiOff, RefreshCw, AlertCircle } from "lucide-react";
+import Link from "next/link";
+
+/** Whether a board could have this number. The server can't look up larger ones. */
+const isBoardNumber = (roomId: string) => /^[1-9]\d*$/.test(roomId) && Number(roomId) <= 2147483647;
 
 /** Clears a missing or rejected login and goes to sign-in, returning to this board afterwards. */
 function sendToSignIn(roomId: string, expired: boolean) {
@@ -17,6 +21,7 @@ export function RoomCanvas({roomId}: {roomId: string}) {
     const [socket, setSocket] = useState<WebSocket | null>(null);
     const [isConnecting, setIsConnecting] = useState(false);
     const [connectionError, setConnectionError] = useState<string | null>(null);
+    const [notFound, setNotFound] = useState(!isBoardNumber(roomId));
     const [retryCount, setRetryCount] = useState(0);
     const retryTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const wsRef = useRef<WebSocket | null>(null);
@@ -62,7 +67,9 @@ export function RoomCanvas({roomId}: {roomId: string}) {
             // Not ws.onmessage: the drawing code sets that one.
             ws.addEventListener("message", (event) => {
                 try {
-                    if (JSON.parse(event.data).type === "unauthorized") onRejected();
+                    const data = JSON.parse(event.data);
+                    if (data.type === "unauthorized") onRejected();
+                    if (data.type === "error" && data.message === "Room not found") setNotFound(true);
                 } catch {
                     // Not JSON; the drawing code deals with it.
                 }
@@ -110,6 +117,10 @@ export function RoomCanvas({roomId}: {roomId: string}) {
     };
 
     useEffect(() => {
+        const missing = !isBoardNumber(roomId);
+        setNotFound(missing);
+        if (missing) return;
+
         const initTimeout = setTimeout(() => {
             connectWebSocket();
         }, 500);
@@ -154,6 +165,27 @@ export function RoomCanvas({roomId}: {roomId: string}) {
         };
     }, [roomId]);
    
+    // Without this the board would open empty, and nothing drawn on it would be saved.
+    if (notFound) {
+        return (
+            <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+                <div className="max-w-md w-full space-y-4 bg-white p-8 rounded-xl shadow-lg text-center">
+                    <AlertCircle className="mx-auto h-12 w-12 text-indigo-600" />
+                    <h1 className="text-2xl font-bold text-gray-900">This board doesn&apos;t exist</h1>
+                    <p className="text-sm text-gray-600">
+                        Check the number or the link, or ask the person who shared it for a new one.
+                    </p>
+                    <Link
+                        href="/room"
+                        className="block w-full py-3 px-4 rounded-md text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 transition-colors"
+                    >
+                        Go to rooms
+                    </Link>
+                </div>
+            </div>
+        );
+    }
+
     if (connectionError) {
         return (
             <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 flex items-center justify-center p-4">
