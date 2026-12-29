@@ -367,6 +367,36 @@ test("joining a room by its name or number opens its board", async ({ page }) =>
     expect(new URL(page.url()).pathname).toBe("/room");
 });
 
+test("signing out works from a board and the rooms page, and closes boards in other tabs", async ({ page, context }) => {
+    const signOut = page.getByRole("button", { name: "Sign out" });
+    const { user, roomId } = await openNewBoard(page);
+    // The board's top bar still fits on a small phone.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect(signOut).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+    const secondTab = await context.newPage();
+    await secondTab.goto(`/canvas/${roomId}`);
+    await openBoard(secondTab);
+    await signOut.click();
+    await page.waitForURL("**/signin");
+    expect(await page.evaluate(() => localStorage.getItem("authToken"))).toBeNull();
+    await secondTab.waitForURL("**/signin?next=*");
+    // Going back doesn't bring the board back.
+    await page.goBack();
+    await page.waitForURL("**/signin?next=*");
+
+    // Not offered to someone who isn't signed in.
+    await page.goto("/room");
+    await expect(page.getByRole("button", { name: "Join Room" })).toBeVisible();
+    await expect(signOut).toHaveCount(0);
+    await page.evaluate((token) => localStorage.setItem("authToken", token), user.token);
+    await page.reload();
+    await signOut.click();
+    await page.waitForURL("**/signin");
+    expect(await page.evaluate(() => localStorage.getItem("authToken"))).toBeNull();
+});
+
 test("a small note tells the others who is drawing, and covers nothing", async ({ page, browser }) => {
     const { user, roomId } = await openNewBoard(page);
     const otherContext = await browser.newContext({ viewport: { width: 390, height: 780 } });

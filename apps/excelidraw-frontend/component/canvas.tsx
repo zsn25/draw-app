@@ -5,6 +5,7 @@ import { Circle, Pencil, RectangleHorizontalIcon, Eraser, Users, Settings, Undo2
 import { Game } from "@/draw/Game";
 import { AI_ENABLED, getMLBackendUrl } from "@/config";
 import { DrawingIndicator } from "./DrawingIndicator";
+import { SignOutButton } from "./SignOutButton";
 import { DownloadButton } from "./DownloadButton";
 import { ShareButton } from "./ShareButton";
 import { LiveCursors } from "./LiveCursors";
@@ -587,7 +588,7 @@ export function Canvas({
                             <div className="w-7 h-7 bg-black rounded-lg flex items-center justify-center">
                                 <PenLine className="w-4 h-4 text-white" />
                             </div>
-                            <h1 className="text-base font-semibold text-gray-900">DrawSync</h1>
+                            <h1 className="text-base font-semibold text-gray-900 max-[429px]:sr-only">DrawSync</h1>
                         </div>
                         <div className="flex items-center space-x-2">
                             <div className={`w-2 h-2 rounded-full animate-pulse ${isConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
@@ -621,6 +622,7 @@ export function Canvas({
                         >
                             <Sparkles size={16} />
                         </button>
+                        <SignOutButton iconOnly className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-all duration-200" />
                     </div>
                 </div>
             </div>
