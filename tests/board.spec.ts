@@ -397,6 +397,14 @@ test("signing out works from a board and the rooms page, and closes boards in ot
     expect(await page.evaluate(() => localStorage.getItem("authToken"))).toBeNull();
 });
 
+test("the sign-in page offers nothing that doesn't work", async ({ page }) => {
+    await page.goto("/signin");
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    await expect(page.locator('a[href="#"]')).toHaveCount(0);
+    // There is no "Remember me": every login is remembered until signing out.
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+});
+
 test("a small note tells the others who is drawing, and covers nothing", async ({ page, browser }) => {
     const { user, roomId } = await openNewBoard(page);
     const otherContext = await browser.newContext({ viewport: { width: 390, height: 780 } });
