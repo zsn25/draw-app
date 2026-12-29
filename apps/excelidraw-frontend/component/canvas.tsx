@@ -50,6 +50,7 @@ export function Canvas({
     const [isTyping, setIsTyping] = useState(false);
     const [currentTextShapeId, setCurrentTextShapeId] = useState<string | null>(null);
     const [textInput, setTextInput] = useState('');
+    const textFieldRef = useRef<HTMLInputElement>(null);
     
     // Live AI Shape Recognition
     const [liveAIShape, setLiveAIShape] = useState(false);
@@ -260,46 +261,6 @@ export function Canvas({
         }
     }, [socket, roomId]);
 
-    // Add keyboard event listener for text typing
-    useEffect(() => {
-        const handleKeyDown = (event: KeyboardEvent) => {
-            if (isTyping && currentTextShapeId && game) {
-                // Shortcuts such as Ctrl+Z aren't text
-                if (event.ctrlKey || event.metaKey) return;
-                if (event.key === 'Enter') {
-                    game.finishTyping();
-                } else if (event.key === 'Escape') {
-                    game.finishTyping();
-                    // Remove the text shape if it's empty
-                    if (textInput.trim() === '') {
-                        // Find and remove the empty text shape
-                        const textShape = game.existingShapes.find(shape => 
-                            shape.type === 'text' && shape.id === currentTextShapeId
-                        );
-                        if (textShape) {
-                            game.existingShapes = game.existingShapes.filter(s => s.id !== currentTextShapeId);
-                            game.clearCanvas();
-                            game.socket.send(JSON.stringify({ 
-                                type: "erase", 
-                                shapeId: currentTextShapeId, 
-                                roomId: roomId 
-                            }));
-                        }
-                    }
-                } else if (event.key === 'Backspace') {
-                    setTextInput(prev => prev.slice(0, -1));
-                } else if (event.key.length === 1) {
-                    setTextInput(prev => prev + event.key);
-                }
-            }
-        };
-
-        if (isTyping) {
-            window.addEventListener('keydown', handleKeyDown);
-            return () => window.removeEventListener('keydown', handleKeyDown);
-        }
-    }, [isTyping, currentTextShapeId, textInput, game, roomId]);
-
     // Update text shape when typing
     useEffect(() => {
         if (isTyping && currentTextShapeId && game) {
@@ -318,12 +279,20 @@ export function Canvas({
     // Listen for text edit events from Game.ts
     useEffect(() => {
         const handleTextEdit = (event: CustomEvent) => {
-            const { shapeId, text } = event.detail;
+            const { shapeId, text, x, y } = event.detail;
             setCurrentTextShapeId(shapeId);
             setTextInput(text || '');
             setIsTyping(true);
             if (game) {
                 game.startCursorBlink();
+            }
+            // Phones open their keyboard only for a field that gets the focus during the tap,
+            // and scroll to where that field is
+            const field = textFieldRef.current;
+            if (field) {
+                field.style.left = `${x}px`;
+                field.style.top = `${y}px`;
+                field.focus();
             }
         };
 
@@ -331,6 +300,7 @@ export function Canvas({
             setIsTyping(false);
             setCurrentTextShapeId(null);
             setTextInput('');
+            textFieldRef.current?.blur();
         };
 
         const handleColorPicked = (event: CustomEvent) => {
@@ -644,6 +614,25 @@ export function Canvas({
                         WebkitUserSelect: 'none',
                         WebkitTouchCallout: 'none'
                     }}
+                />
+
+                {/* Takes the typing for the Text tool. The board itself shows the text. */}
+                <input
+                    ref={textFieldRef}
+                    data-board-text
+                    type="text"
+                    aria-label="Text on the board"
+                    tabIndex={-1}
+                    autoComplete="off"
+                    enterKeyHint="done"
+                    value={textInput}
+                    onChange={(e) => setTextInput(e.target.value)}
+                    onKeyDown={(e) => {
+                        // Enter can also mean choosing a word from the keyboard's suggestions
+                        if ((e.key === 'Enter' && !e.nativeEvent.isComposing) || e.key === 'Escape') game?.finishTyping();
+                    }}
+                    onBlur={() => game?.finishTyping()}
+                    className="absolute w-8 h-6 p-0 border-0 text-base opacity-0 pointer-events-none"
                 />
 
                 {/* Above the drawing, below the toolbars */}
