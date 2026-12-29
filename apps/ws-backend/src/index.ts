@@ -48,6 +48,9 @@ const pendingShapeUpdates = new Map<string, NodeJS.Timeout>();
 // Message types that change a room's board; the sender must have joined that room
 const ROOM_WRITE_TYPES = new Set(["chat", "draw", "edit_shape", "erase", "user_activity"]);
 
+// The ones that are saved, which must happen in the order they arrive
+const BOARD_CHANGE_TYPES = new Set(["chat", "draw", "edit_shape", "erase"]);
+
 /**
  * Tells a client its login was rejected, then disconnects it. Clients should rely on the
  * message: on the live site the close code was seen to get lost on the way (the client got
@@ -87,6 +90,34 @@ function hideCursor(user: user, roomId: string) {
     if (user.cursorRooms.delete(roomId)) sendCursor(user, roomId, { x: null, y: null });
 }
 
+// The last change to each room's board that is being handled or waiting to be
+const lastTurn = new Map<string, Promise<void>>();
+
+/**
+ * Waits until every earlier change to a room's board has been saved and sent on, so that nobody
+ * ends up with an older version of a shape. Call the function it returns when done.
+ */
+async function takeTurn(roomId: string): Promise<() => void> {
+    const previous = lastTurn.get(roomId);
+    let endTurn!: () => void;
+    const turn = new Promise<void>((resolve) => {
+        endTurn = () => {
+            if (lastTurn.get(roomId) === turn) lastTurn.delete(roomId);
+            resolve();
+        };
+    });
+    lastTurn.set(roomId, turn);
+    await previous;
+    return endTurn;
+}
+
+/** Forgets the position a shape was being dragged through, when something newer replaces it. */
+function dropPendingUpdate(roomId: string, shapeId: unknown) {
+    const key = `${roomId}-${shapeId || 'unknown'}`;
+    clearTimeout(pendingShapeUpdates.get(key));
+    pendingShapeUpdates.delete(key);
+}
+
 async function roomExists(roomId: unknown): Promise<boolean> {
     const id = Number(roomId);
     if (!Number.isInteger(id) || id <= 0) return false;
@@ -115,6 +146,7 @@ wss.on("connection",function connection(ws,request){
     });
 
     ws.on("message", async (data) => {
+        let endTurn: (() => void) | undefined;
         try {
             const user = await ready;
             if (!user) return;
@@ -151,6 +183,10 @@ wss.on("connection",function connection(ws,request){
                 console.log(`Rejected ${parsedData.type} from ${userId}: not in room ${parsedData.roomId}`);
                 ws.send(JSON.stringify({ type: "error", message: "Join the room before sending to it", roomId: parsedData.roomId }));
                 return;
+            }
+
+            if (BOARD_CHANGE_TYPES.has(parsedData.type)) {
+                endTurn = await takeTurn(parsedData.roomId);
             }
 
             if (parsedData.type === "join_room") {
@@ -309,7 +345,10 @@ wss.on("connection",function connection(ws,request){
                     
                     // Set new timeout to batch the update
                     const timeout = setTimeout(async () => {
+                        const endTurn = await takeTurn(roomId);
                         try {
+                            // Something newer may have been saved while this waited
+                            if (pendingShapeUpdates.get(key) !== timeout) return;
                             // Only save to DB when dragging stops
                             await prismaClient.chat.create({
                                 data: {
@@ -326,12 +365,15 @@ wss.on("connection",function connection(ws,request){
                         } catch (error) {
                             console.error("Error saving shape update:", error);
                             pendingShapeUpdates.delete(key);
+                        } finally {
+                            endTurn();
                         }
                     }, 100); // 100ms debounce
                     
                     pendingShapeUpdates.set(key, timeout);
                 } else {
                     // Immediate save for non-dragging edits
+                    dropPendingUpdate(roomId, shape.id);
                     await prismaClient.chat.create({
                         data: {
                             roomId: Number(roomId),
@@ -419,6 +461,7 @@ wss.on("connection",function connection(ws,request){
             if (parsedData.type === "erase") {
                 const { roomId, shapeId } = parsedData;
                 console.log("Erase shape in room:", roomId, "shapeId:", shapeId);
+                dropPendingUpdate(roomId, shapeId);
               
                 await prismaClient.chat.create({
                     data: {
@@ -445,6 +488,8 @@ wss.on("connection",function connection(ws,request){
             }
         } catch (error) {
             console.error("Error processing message:", error);
+        } finally {
+            endTurn?.();
         }
     });
       

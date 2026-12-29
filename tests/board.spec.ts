@@ -311,6 +311,181 @@ test("Download on an empty board says there is nothing to download", async ({ pa
     expect(downloads).toBe(0);
 });
 
+/** Presses the mouse at one point of the board and lets go at another. */
+async function dragOnBoard(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+    await page.locator("canvas").hover({ position: from });
+    const box = (await page.locator("canvas").boundingBox())!;
+    await page.mouse.down();
+    await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 5 });
+    await page.mouse.up();
+}
+
+/** Whether a shape is drawn at a point of the board. Shapes are filled light blue. */
+function filledAt(page: Page, point: { x: number; y: number }) {
+    return page.locator("canvas").evaluate((canvas, { x, y }) => {
+        const [r, , b] = (canvas as HTMLCanvasElement).getContext("2d")!.getImageData(x, y, 1, 1).data;
+        return b! - r! > 15;
+    }, point);
+}
+
+/** Checks what is drawn at some points, on every given page. */
+async function expectFilled(pages: Page[], points: { x: number; y: number }[], expected: boolean[]) {
+    for (const page of pages) {
+        await expect.poll(() => Promise.all(points.map((point) => filledAt(page, point)))).toEqual(expected);
+    }
+}
+
+test("Undo and Redo change only your own shapes, for everyone", async ({ page, browser }) => {
+    const { roomId } = await openNewBoard(page);
+    const otherContext = await browser.newContext();
+    const other = await otherContext.newPage();
+    await openNewBoard(other, roomId);
+    const undo = page.getByTitle("Undo", { exact: true });
+    const redo = page.getByTitle("Redo", { exact: true });
+    await expect(undo).toBeDisabled();
+    await expect(redo).toBeDisabled();
+
+    const mine = { x: 250, y: 150 }, theirs = { x: 450, y: 150 }, both = [page, other];
+    await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+    await dragOnBoard(page, { x: 200, y: 100 }, { x: 300, y: 200 });
+    await expectFilled(both, [mine], [true]);
+    await other.getByRole("button", { name: "Rectangle", exact: true }).click();
+    await dragOnBoard(other, { x: 400, y: 100 }, { x: 500, y: 200 });
+    await expectFilled(both, [mine, theirs], [true, true]);
+
+    await undo.click();
+    await expectFilled(both, [mine, theirs], [false, true]);
+    await expect(undo).toBeDisabled();
+    await expect.poll(async () => (await savedShapes(roomId)).length).toBe(1);
+    await redo.click();
+    await expectFilled(both, [mine, theirs], [true, true]);
+    await expect(redo).toBeDisabled();
+    await expect.poll(async () => (await savedShapes(roomId)).length).toBe(2);
+
+    // The other person moves my shape: undoing my drawing would undo their work, so it stays.
+    const moved = { x: 250, y: 400 };
+    await dragOnBoard(other, mine, moved);
+    await expectFilled(both, [mine, moved], [false, true]);
+    await undo.click();
+    await expect(undo).toBeDisabled();
+    await expectFilled(both, [mine, moved, theirs], [false, true, true]);
+    // They can undo their move themselves.
+    await other.getByTitle("Undo", { exact: true }).click();
+    await expectFilled(both, [mine, moved, theirs], [true, false, true]);
+
+    await page.reload();
+    await openBoard(page);
+    await expectFilled([page], [mine, moved, theirs], [true, false, true]);
+    await otherContext.close();
+});
+
+test("Undo and Redo can be pressed faster than the server answers", async ({ page }) => {
+    await page.routeWebSocket(/token=/, (ws) => {
+        const server = ws.connectToServer();
+        server.onMessage((message) => {
+            setTimeout(() => ws.send(message), 500);
+        });
+    });
+    const { roomId } = await openNewBoard(page);
+    const at = { x: 250, y: 150 };
+    // Late answers to earlier presses must not bring anything back, or take it away.
+    const staysFilled = async (expected: boolean) => {
+        const seen = new Set<boolean>();
+        for (let i = 0; i < 15; i++) {
+            seen.add(await filledAt(page, at));
+            await page.waitForTimeout(60);
+        }
+        expect([...seen]).toEqual([expected]);
+    };
+    await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+    await dragOnBoard(page, { x: 200, y: 100 }, { x: 300, y: 200 });
+    await page.keyboard.press("Control+z");
+    await staysFilled(false);
+    await page.keyboard.press("Control+y");
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+y");
+    await staysFilled(true);
+    for (const key of ["z", "y", "z", "y", "z"]) {
+        await page.keyboard.press(`Control+${key}`);
+        await page.waitForTimeout(150);
+    }
+    await staysFilled(false);
+    await page.getByTitle("Redo", { exact: true }).click();
+    await staysFilled(true);
+    await expect.poll(async () => (await savedShapes(roomId)).length).toBe(1);
+});
+
+test("Undo and Redo work for moving, resizing, erasing, cutting and typing", async ({ page }) => {
+    const { roomId } = await openNewBoard(page);
+    const undo = page.getByTitle("Undo", { exact: true });
+    const redo = page.getByTitle("Redo", { exact: true });
+    const saved = () => savedShapes(roomId);
+    const first = { x: 250, y: 150 }, second = { x: 450, y: 350 };
+    await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+    await dragOnBoard(page, { x: 200, y: 100 }, { x: 300, y: 200 });
+    await expect.poll(async () => (await saved()).length).toBe(1);
+
+    // Moving
+    await dragOnBoard(page, first, second);
+    await expectFilled([page], [first, second], [false, true]);
+    await undo.click();
+    await expectFilled([page], [first, second], [true, false]);
+    await redo.click();
+    await expectFilled([page], [first, second], [false, true]);
+    await undo.click();
+
+    // Resizing, by the bottom right corner
+    await page.locator("canvas").click({ position: first });
+    await dragOnBoard(page, { x: 300, y: 200 }, { x: 400, y: 300 });
+    const larger = { x: 380, y: 280 };
+    await expectFilled([page], [first, larger], [true, true]);
+    await undo.click();
+    await expectFilled([page], [first, larger], [true, false]);
+
+    // Erasing
+    await page.getByRole("button", { name: "Eraser", exact: true }).click();
+    await page.locator("canvas").click({ position: first });
+    await expect.poll(async () => (await saved()).length).toBe(0);
+    await undo.click();
+    await expectFilled([page], [first], [true]);
+    await expect.poll(async () => (await saved()).length).toBe(1);
+
+    // Cutting, with the keyboard
+    await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+    await page.locator("canvas").click({ position: first });
+    await page.keyboard.press("Control+x");
+    await expect.poll(async () => (await saved()).length).toBe(0);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await saved()).length).toBe(1);
+    await page.keyboard.press("Control+y");
+    await expect.poll(async () => (await saved()).length).toBe(0);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await saved()).length).toBe(1);
+    await page.keyboard.press("Control+Shift+Z");
+    await expect.poll(async () => (await saved()).length).toBe(0);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await saved()).length).toBe(1);
+
+    // Typing: all of a text at once, not letter by letter
+    const texts = async () => (await saved()).filter((s) => s.type === "text").map((s) => s.text);
+    await page.getByRole("button", { name: "Text", exact: true }).click();
+    await page.locator("canvas").click({ position: { x: 600, y: 100 } });
+    await expect.poll(texts).toEqual([""]);
+    await page.waitForTimeout(300);
+    await page.keyboard.type("Hello", { delay: 30 });
+    await expect.poll(texts).toEqual(["Hello"]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(texts).toEqual([]);
+    await redo.click();
+    await expect.poll(texts).toEqual(["Hello"]);
+    // Drawing something new leaves nothing to redo.
+    await undo.click();
+    await expect(redo).toBeEnabled();
+    await page.getByRole("button", { name: "Rectangle", exact: true }).click();
+    await dragOnBoard(page, { x: 600, y: 300 }, { x: 700, y: 400 });
+    await expect(redo).toBeDisabled();
+});
+
 test("other people's cursors show where they point, at any zoom", async ({ page, browser }) => {
     test.setTimeout(60_000); // includes waiting for an idle cursor to go away
     const { user, roomId } = await openNewBoard(page);

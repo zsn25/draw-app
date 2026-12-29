@@ -158,7 +158,8 @@ To use a browser you already have instead of downloading one, set `PW_CHANNEL=ms
   - see another person's cursor at the right spot at any zoom, and see it go when they leave or stop moving;
   - shapes land under the pointer, the people counter follows others joining and leaving, and the board opens without sliding;
   - the background grid covers the whole board and moves with the drawing;
-  - Download saves a picture of the whole drawing, without the grid, and says so when there is nothing to save.
+  - Download saves a picture of the whole drawing, without the grid, and says so when there is nothing to save;
+  - Undo and Redo change only what you did yourself, for everyone, and leave alone what someone else has changed since.
 
 Every push to `main` and every pull request runs the build and all tests on Node 22 and 26 in [GitHub Actions](.github/workflows/ci.yml), against PostgreSQL started from `docker-compose.yml`.
 

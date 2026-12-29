@@ -33,6 +33,7 @@ export function Canvas({
     const [participantCount, setParticipantCount] = useState(1);
     const [showWelcome, setShowWelcome] = useState(true);
     const [isPanning, setIsPanning] = useState(false);
+    const [history, setHistory] = useState({ canUndo: false, canRedo: false });
     
     // AI Tools State
     const [showAIPanel, setShowAIPanel] = useState(false);
@@ -202,11 +203,15 @@ export function Canvas({
             canvasRef.current.addEventListener('toggleQuickTips', handleToggleQuickTips);
             canvasRef.current.addEventListener('panningState', handlePanningState);
 
+            const handleHistory = (e: Event) => setHistory((e as CustomEvent).detail);
+            canvasRef.current.addEventListener('historyChanged', handleHistory);
+
             return () => {
                 g.destroy();
                 g.stopCursorBlink();
                 canvasRef.current?.removeEventListener('toggleQuickTips', handleToggleQuickTips);
                 canvasRef.current?.removeEventListener('panningState', handlePanningState);
+                canvasRef.current?.removeEventListener('historyChanged', handleHistory);
             }
         }
     }, [canvasRef]);
@@ -255,20 +260,12 @@ export function Canvas({
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
             if (isTyping && currentTextShapeId && game) {
+                // Shortcuts such as Ctrl+Z aren't text
+                if (event.ctrlKey || event.metaKey) return;
                 if (event.key === 'Enter') {
-                    setIsTyping(false);
-                    setCurrentTextShapeId(null);
-                    setTextInput('');
-                    if (game) {
-                        game.stopCursorBlink();
-                    }
+                    game.finishTyping();
                 } else if (event.key === 'Escape') {
-                    setIsTyping(false);
-                    setCurrentTextShapeId(null);
-                    setTextInput('');
-                    if (game) {
-                        game.stopCursorBlink();
-                    }
+                    game.finishTyping();
                     // Remove the text shape if it's empty
                     if (textInput.trim() === '') {
                         // Find and remove the empty text shape
@@ -309,12 +306,7 @@ export function Canvas({
             if (textShape) {
                 textShape.text = textInput;
                 game.clearCanvas();
-                game.socket.send(JSON.stringify({
-                    type: "edit_shape",
-                    shape: textShape,
-                    roomId: roomId,
-                    isDragging: false
-                }));
+                game.sendEdit(textShape, false);
             }
         }
     }, [textInput, isTyping, currentTextShapeId, game, roomId]);
@@ -331,6 +323,12 @@ export function Canvas({
             }
         };
 
+        const handleTypingFinished = () => {
+            setIsTyping(false);
+            setCurrentTextShapeId(null);
+            setTextInput('');
+        };
+
         const handleColorPicked = (event: CustomEvent) => {
             const { fillColor, strokeColor, textColor } = event.detail;
             setFillColor(fillColor);
@@ -343,9 +341,11 @@ export function Canvas({
         if (canvasRef.current) {
             canvasRef.current.addEventListener('textEdit', handleTextEdit as EventListener);
             canvasRef.current.addEventListener('colorPicked', handleColorPicked as EventListener);
+            canvasRef.current.addEventListener('typingFinished', handleTypingFinished);
             return () => {
                 canvasRef.current?.removeEventListener('textEdit', handleTextEdit as EventListener);
                 canvasRef.current?.removeEventListener('colorPicked', handleColorPicked as EventListener);
+                canvasRef.current?.removeEventListener('typingFinished', handleTypingFinished);
             };
         }
     }, [game]);
@@ -365,18 +365,6 @@ export function Canvas({
             };
         }
     }, [showColorPopup]);
-
-    const handleUndo = () => {
-        if (game) {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true }));
-        }
-    };
-
-    const handleRedo = () => {
-        if (game) {
-            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'y', ctrlKey: true }));
-        }
-    };
 
     // AI Tools Functions
     const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -740,15 +728,17 @@ export function Canvas({
                 <div className="absolute top-4 left-4 bg-white/95 backdrop-blur-md rounded-2xl p-2 border border-gray-200/60 shadow-lg">
                     <div className="flex flex-col space-y-2">
                         <button
-                            onClick={handleUndo}
-                            className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-all duration-200"
+                            onClick={() => game?.undo()}
+                            disabled={!history.canUndo}
+                            className="p-2 text-gray-600 enabled:hover:text-gray-900 enabled:hover:bg-gray-100 disabled:opacity-30 rounded-lg transition-all duration-200"
                             title="Undo"
                         >
                             <Undo2 size={16} />
                         </button>
                         <button
-                            onClick={handleRedo}
-                            className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-all duration-200"
+                            onClick={() => game?.redo()}
+                            disabled={!history.canRedo}
+                            className="p-2 text-gray-600 enabled:hover:text-gray-900 enabled:hover:bg-gray-100 disabled:opacity-30 rounded-lg transition-all duration-200"
                             title="Redo"
                         >
                             <Redo2 size={16} />

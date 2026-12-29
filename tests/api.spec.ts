@@ -201,6 +201,32 @@ test.describe("WebSocket server", () => {
         expect(await savedShapes(roomId)).toEqual([{ ...shape("moved"), x: 500 }, { ...shape("restored"), x: 700 }]);
     });
 
+    test("quick changes are saved and shared in the order they were made", async () => {
+        const user = await newUser();
+        const roomId = await newRoom(user.token);
+        const c = connect(user.token);
+        await c.opened;
+        c.send({ type: "join_room", roomId });
+        await expect.poll(() => c.messages.some((m) => m.type === "participant_count_update")).toBe(true);
+        const ids = Array.from({ length: 15 }, (_, i) => `shape ${i}`);
+        for (const id of ids) {
+            c.send({ type: "draw", roomId, shape: shape(id) });
+            // The last bit of a drag, letting go, and Undo straight after it
+            c.send({ type: "edit_shape", roomId, shape: { ...shape(id), x: 1 }, isDragging: true });
+            c.send({ type: "edit_shape", roomId, shape: { ...shape(id), x: 2 }, isDragging: false });
+            c.send({ type: "edit_shape", roomId, shape: { ...shape(id), x: 3 }, isDragging: false });
+        }
+        const edits = () => c.messages.filter((m) => m.type === "edit_shape");
+        await expect.poll(() => edits().length, { timeout: 20_000 }).toBe(ids.length * 3);
+        // Moves that are still going on are saved a moment later
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        c.ws.close();
+        for (const id of ids) {
+            expect(edits().filter((m) => m.shape.id === id).map((m) => m.shape.x)).toEqual([1, 2, 3]);
+        }
+        expect(await savedShapes(roomId)).toEqual(ids.map((id) => ({ ...shape(id), x: 3 })));
+    });
+
     test("a board with more than 1000 saved changes loads all of them", async () => {
         test.skip(!WS_IS_LOCAL, "adds over a thousand rows, too many for a deployed database");
         const user = await newUser();
