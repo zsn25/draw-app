@@ -747,8 +747,8 @@ export function Canvas({
                     </div>
                 </div>
 
-                {/* Mobile Status Indicators - Bottom Left */}
-                <div className="absolute bottom-4 left-4">
+                {/* Status Indicators - Bottom Left, above the toolbar where there is no room beside it */}
+                <div className="absolute bottom-24 md:bottom-4 left-4 pointer-events-none">
                     <div className="flex flex-col space-y-2">
                         <div className={`px-2 py-1 rounded text-xs font-medium ${
                             isConnected 
