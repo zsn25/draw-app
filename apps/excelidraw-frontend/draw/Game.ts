@@ -559,7 +559,10 @@ export class Game {
     this.typingId = null;
     this.stopCursorBlink();
     const shape = this.shapeNow(id);
-    if (shape?.type === "text" && shape.text.trim()) this.record([{ id, from: null, to: shape }]);
+    if (shape?.type === "text") {
+      if (shape.text.trim()) this.record([{ id, from: null, to: shape }]);
+      else this.setShape(id, null);
+    }
     this.canvas.dispatchEvent(new CustomEvent('typingFinished'));
   }
 
@@ -1036,13 +1039,16 @@ export class Game {
     this.keyDownHandler = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inField = !!target?.closest?.("input, textarea, [contenteditable]");
+      const inBoardText = !!target?.closest?.("[data-board-text]");
       const key = e.key.toLowerCase();
-      if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y") && !inField) {
+      if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y") && (!inField || inBoardText)) {
         e.preventDefault();
         if (key === "y" || e.shiftKey) this.redo();
         else this.undo();
         return;
       }
+      // The other shortcuts mean something else in a text field, and Space is a space
+      if (inField) return;
       switch (e.key) {
         case "0":
           if (e.ctrlKey || e.metaKey) {
@@ -1195,7 +1201,8 @@ export class Game {
     this.selectedShape = textShape;
     this.typingId = textShape.id;
     this.setShape(textShape.id, textShape);
-    this.canvas.dispatchEvent(new CustomEvent('textEdit', { detail: { shapeId: textShape.id, text: "" } }));
+    const { x, y } = this.worldToScreen(worldPos.x, worldPos.y);
+    this.canvas.dispatchEvent(new CustomEvent('textEdit', { detail: { shapeId: textShape.id, text: "", x, y } }));
     this.startCursorBlink();
   }
 
@@ -1761,7 +1768,7 @@ export class Game {
           const cursorY = screenPos.y;
           const cursorHeight = textHeight;
           
-          this.ctx.strokeStyle = "#FFFFFF"; // White cursor
+          this.ctx.strokeStyle = textColor;
           this.ctx.lineWidth = 2;
           this.ctx.setLineDash([]); // Solid line
           this.ctx.beginPath();
@@ -1988,6 +1995,8 @@ export class Game {
       }
 
       if (this.selectedTool === "text") {
+        // Or the click takes the focus away from the text again
+        e.preventDefault();
         this.startText(worldPos);
         return;
       }

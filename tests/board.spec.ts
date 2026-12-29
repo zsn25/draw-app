@@ -301,7 +301,7 @@ test("Download scales a very large drawing down to fit", async ({ page }) => {
 
 test("Download on an empty board says there is nothing to download", async ({ page }) => {
     await openNewBoard(page);
-    // Clicking with the Text tool without typing leaves an empty text, which doesn't count.
+    // Clicking with the Text tool without typing starts an empty text, which doesn't count.
     await page.getByRole("button", { name: "Text", exact: true }).click();
     await page.locator("canvas").click({ position: { x: 500, y: 300 } });
     let downloads = 0;
@@ -513,6 +513,46 @@ test("on a phone, two fingers zoom and move the board with any tool, and draw no
     await pick("Eraser");
     await fingers([[150, 270]], [[150, 270]]);
     await expect.poll(async () => (await paths()).length).toBe(0);
+    await context.close();
+});
+
+test("on a phone, the Text tool opens a field to type in", async ({ browser }) => {
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
+    const page = await context.newPage();
+    const { roomId } = await openNewBoard(page);
+    const box = (await page.locator("canvas").boundingBox())!;
+    const tapBoard = (x: number, y: number) => page.touchscreen.tap(box.x + x, box.y + y);
+    const texts = async () => (await savedShapes(roomId)).filter((s) => s.type === "text").map((s: any) => s.text);
+    const typing = () => page.evaluate(() => document.activeElement?.matches("input, textarea") ?? false);
+    await page.getByRole("button", { name: "Text", exact: true }).tap();
+
+    // Phones only show their keyboard for a field that has the focus.
+    await tapBoard(100, 300);
+    expect(await typing()).toBe(true);
+    // It should be where the text goes, as phones scroll it into view above the keyboard.
+    const field = (await page.locator("input:focus, textarea:focus").boundingBox())!;
+    expect(Math.abs(field.x - (box.x + 100))).toBeLessThan(20);
+    expect(Math.abs(field.y - (box.y + 300))).toBeLessThan(20);
+
+    // Phone keyboards insert whole words, often without telling which keys were pressed.
+    await page.keyboard.insertText("Hello");
+    await page.keyboard.insertText(" phonee");
+    await page.keyboard.press("Backspace");
+    await expect.poll(texts).toEqual(["Hello phone"]);
+    await page.keyboard.press("Enter");
+    expect(await typing()).toBe(false);
+
+    // Closing the keyboard ends typing as well, and a text left empty doesn't stay.
+    await tapBoard(100, 400);
+    await page.keyboard.insertText("Second");
+    await tapBoard(100, 480);
+    await expect.poll(async () => (await texts()).length).toBe(3);
+    await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await expect.poll(texts).toEqual(["Hello phone", "Second"]);
+
+    // One Undo takes back a whole text.
+    await page.getByTitle("Undo").tap();
+    await expect.poll(texts).toEqual(["Hello phone"]);
     await context.close();
 });
 
