@@ -119,6 +119,7 @@ function Home() {
                   name="password"
                   type="password"
                   autoComplete="new-password"
+                  aria-describedby="password-hint"
                   required
                   className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-md leading-5 bg-white placeholder-gray-500 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
                   placeholder="••••••••"
@@ -126,8 +127,8 @@ function Home() {
                   onChange={(e) => setPassword(e.target.value)}
                 />
               </div>
-              <p className="mt-2 text-sm text-gray-500">
-                Must be at least 8 characters long
+              <p id="password-hint" className="mt-2 text-sm text-gray-500">
+                At least 8 characters, with a capital letter, a small letter and a symbol such as ! ? @ or #
               </p>
             </div>
 

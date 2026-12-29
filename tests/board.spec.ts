@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { nextPath } from "../apps/excelidraw-frontend/lib/nextPath";
+import { CreateUserSchema } from "../packages/common/src/types";
 import { connect, newRoom, newUser, oldSecretToken, post, savedShapes } from "./helpers";
 
 /** Closes the welcome dialog and quick tips, then waits for the live connection. */
@@ -405,6 +406,18 @@ test("the sign-in and sign-up pages offer nothing that doesn't work", async ({ p
         // No "Remember me", as every login is remembered until signing out, and no terms to agree to.
         await expect(page.getByRole("checkbox")).toHaveCount(0);
     }
+});
+
+test("the sign-up page tells every password rule before you press the button", async ({ page }) => {
+    await page.goto("/signup");
+    const password = page.getByLabel("Password");
+    await expect(password).toHaveAccessibleDescription(
+        "At least 8 characters, with a capital letter, a small letter and a symbol such as ! ? @ or #",
+    );
+    // The API's own rules: following the hint is enough, with any symbol it names, and all of it is needed.
+    const accepted = (password: string) => CreateUserSchema.safeParse({ name: "Tester", email: "tester@example.com", password }).success;
+    for (const good of ["Abcdefg!", "Abcdefg?", "Abcdefg@", "Abcdefg#"]) expect(accepted(good), good).toBe(true);
+    for (const bad of ["Abcdef!", "abcdefg!", "ABCDEFG!", "Abcdefgh"]) expect(accepted(bad), bad).toBe(false);
 });
 
 test("a small note tells the others who is drawing, and covers nothing", async ({ page, browser }) => {
