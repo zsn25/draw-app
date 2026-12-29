@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { nextPath } from "../apps/excelidraw-frontend/lib/nextPath";
-import { connect, newRoom, newUser, oldSecretToken, savedShapes } from "./helpers";
+import { connect, newRoom, newUser, oldSecretToken, post, savedShapes } from "./helpers";
 
 /** Closes the welcome dialog and quick tips, then waits for the live connection. */
 async function openBoard(page: Page) {
@@ -45,7 +45,7 @@ test("a shape syncs live to a second tab and stays in place after a reload", asy
     await page.getByPlaceholder("••••••••").fill(user.password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.waitForURL("**/room");
-    await page.getByPlaceholder("Enter Room Name").fill(`e2e-${randomBytes(4).toString("hex")}`);
+    await page.getByPlaceholder("Enter Room Name", { exact: true }).fill(`e2e-${randomBytes(4).toString("hex")}`);
     await page.getByRole("button", { name: "Create New Room" }).click();
     await page.waitForURL(/\/canvas\/\d+$/);
     const roomId = page.url().split("/").pop()!;
@@ -139,7 +139,7 @@ test("the people counter is right when others join and leave", async ({ page, br
     await expect(people(page)).toHaveText("1");
 
     // So does going back to the rooms page from within the site.
-    await other.getByPlaceholder("Enter Room ID").fill(roomId);
+    await other.locator("form input").fill(roomId);
     await other.getByRole("button", { name: "Join Room" }).click();
     await openBoard(other);
     await expect(people(page)).toHaveText("2");
@@ -342,6 +342,30 @@ async function dragOnBoard(page: Page, from: { x: number; y: number }, to: { x: 
     await page.mouse.move(box.x + to.x, box.y + to.y, { steps: 5 });
     await page.mouse.up();
 }
+
+test("joining a room by its name or number opens its board", async ({ page }) => {
+    const user = await newUser();
+    // Names can have spaces and symbols, which need care in an address.
+    const name = `Plan? ${Math.random().toString(36).slice(2, 10)} 50%/a`;
+    const room = await post("/room", { name }, { Authorization: `Bearer ${user.token}` });
+    const roomId = String(room.json.roomId);
+    await page.goto("/");
+    await page.evaluate((token) => localStorage.setItem("authToken", token), user.token);
+
+    for (const typed of [name, ` ${name} `, roomId]) {
+        await page.goto("/room");
+        await page.locator("form input").fill(typed);
+        await page.getByRole("button", { name: "Join Room" }).click();
+        await page.waitForURL(`**/canvas/${roomId}`);
+        await expect(page.getByText(`Room: ${roomId}`, { exact: true })).toBeVisible();
+    }
+
+    await page.goto("/room");
+    await page.locator("form input").fill("no such room here");
+    await page.getByRole("button", { name: "Join Room" }).click();
+    await expect(page.getByText("There is no room called \"no such room here\"")).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe("/room");
+});
 
 test("a small note tells the others who is drawing, and covers nothing", async ({ page, browser }) => {
     const { user, roomId } = await openNewBoard(page);

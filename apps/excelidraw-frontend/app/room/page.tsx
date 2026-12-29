@@ -10,6 +10,7 @@ function Home() {
     const [name, setName] = useState('');
     const [userName, setUserName] = useState('');
     const [slug,setSlug] = useState('');
+    const [joinError, setJoinError] = useState('');
 
   const  createRoom =  async () => {
     try {
@@ -48,23 +49,29 @@ function Home() {
   const joinRoom = async (e:React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
-        if (!slug) {
-            alert("Please enter room name");
+        setJoinError('');
+        const wanted = slug.trim();
+        if (!wanted) {
+            setJoinError("Enter the room's name or number");
             return;
         }
     try{
-        const res  = await axios.get(`${getBackendUrl()}/room/${slug}`);
-        console.log("Room Successfully joined",res.data);
+        const res  = await axios.get(`${getBackendUrl()}/room/${encodeURIComponent(wanted)}`);
+        // Boards open by number. People see that number on the board, so it works here too.
+        const roomId = res.data.roomId ?? (/^[1-9]\d*$/.test(wanted) ? wanted : undefined);
+        if (roomId === undefined) {
+            setJoinError(`There is no room called "${wanted}"`);
+            return;
+        }
         
         // Store user name in localStorage
         if (userName.trim()) {
           localStorage.setItem('userName', userName.trim());
         }
         
-        Router.push(getCanvasPath(slug));
-    }catch(error: unknown){
-      const errorMessage = error instanceof Error ? error.message : "Something went wrong";
-      alert(`Error: ${errorMessage}`);
+        Router.push(getCanvasPath(roomId));
+    }catch{
+      setJoinError("Couldn't look up the room. Please try again.");
     }
   }
 
@@ -130,15 +137,17 @@ function Home() {
           <form onSubmit={joinRoom} className="space-y-4">
             <div>
               <label htmlFor="roomId" className="sr-only">
-                Room ID
+                Room name or number
               </label>
               <input
                 type="text"
+                id="roomId"
                 value={slug}
                 onChange={(e) => setSlug(e.target.value)}
-                placeholder="Enter Room ID"
+                placeholder="Enter room name or number"
                 className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-md focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 focus:z-10 sm:text-sm"
               />
+              {joinError && <p role="alert" className="mt-2 text-sm text-red-600 break-words">{joinError}</p>}
             </div>
 
             <button
