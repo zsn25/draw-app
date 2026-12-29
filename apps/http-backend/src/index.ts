@@ -4,6 +4,7 @@ import {CreateUserSchema,SigninSchema,CreateRoomSchema,firstIssue} from "@repo/c
 import {prismaClient} from "@repo/db/client"
 import { parse } from "path";
 import { Middleware } from "./middleware";
+import { currentShapes } from "./currentShapes";
 import cors from "cors";
 import bcrypt from "bcrypt";
 const app = express();
@@ -118,25 +119,14 @@ app.get("/chats/:roomId",async (req,res)=>{
            where:{
             roomId:roomId,
            },
+           // No limit: leaving out changes would leave out part of the drawing
            orderBy:{
-                id:"asc"  // Changed to ascending to maintain proper order
-           },
-           take:1000  // Increased limit to handle more messages
+                id:"asc"
+           }
         })
-        
-        // Filter out invalid messages and add proper error handling
-        const validMessages = messages.filter(msg => {
-            try {
-                if (!msg.message) return false;
-                const parsed = JSON.parse(msg.message);
-                return parsed && (parsed.type || parsed.shape); // Accept both old and new format
-            } catch {
-                return false; // Skip invalid JSON messages
-            }
-        });
-        
+
         res.json({
-            messages: validMessages
+            messages: currentShapes(messages)
         })
     } catch (error) {
         console.error("Error fetching chats:", error);

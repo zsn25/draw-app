@@ -175,6 +175,54 @@ test.describe("WebSocket server", () => {
         b.ws.close();
     });
 
+    test("a board loads each shape as it is now", async () => {
+        const user = await newUser();
+        const roomId = await newRoom(user.token);
+        const c = connect(user.token);
+        await c.opened;
+        c.send({ type: "join_room", roomId });
+        await expect.poll(() => c.messages.some((m) => m.type === "participant_count_update")).toBe(true);
+        // One at a time: the server tells everyone once a change is saved.
+        const change = async (message: object) => {
+            const before = c.messages.length;
+            c.send({ roomId, ...message });
+            await expect.poll(() => c.messages.slice(before).some((m) => ["draw", "edit_shape", "erase"].includes(m.type))).toBe(true);
+        };
+        await change({ type: "draw", shape: shape("moved") });
+        await change({ type: "draw", shape: shape("erased") });
+        await change({ type: "draw", shape: shape("restored") });
+        await change({ type: "edit_shape", shape: { ...shape("moved"), x: 500 } });
+        await change({ type: "erase", shapeId: "erased" });
+        await change({ type: "erase", shapeId: "restored" });
+        // Someone still dragging a shape that was just erased doesn't bring it back; drawing it again does.
+        await change({ type: "edit_shape", shape: { ...shape("erased"), x: 600 } });
+        await change({ type: "draw", shape: { ...shape("restored"), x: 700 } });
+        c.ws.close();
+        expect(await savedShapes(roomId)).toEqual([{ ...shape("moved"), x: 500 }, { ...shape("restored"), x: 700 }]);
+    });
+
+    test("a board with more than 1000 saved changes loads all of them", async () => {
+        test.skip(!WS_IS_LOCAL, "adds over a thousand rows, too many for a deployed database");
+        const user = await newUser();
+        const roomId = await newRoom(user.token);
+        const c = connect(user.token);
+        await c.opened;
+        c.send({ type: "join_room", roomId });
+        await expect.poll(() => c.messages.some((m) => m.type === "participant_count_update")).toBe(true);
+        const saved = (type: string) => c.messages.filter((m) => m.type === type).length;
+        c.send({ type: "draw", roomId, shape: shape("first") });
+        await expect.poll(() => saved("draw")).toBe(1);
+        for (let i = 1; i <= 1010; i++) {
+            c.send({ type: "edit_shape", roomId, shape: { ...shape("first"), x: i } });
+            if (i % 100 === 0) await expect.poll(() => saved("edit_shape")).toBe(i);
+        }
+        await expect.poll(() => saved("edit_shape")).toBe(1010);
+        c.send({ type: "draw", roomId, shape: shape("newest") });
+        await expect.poll(() => saved("draw")).toBe(2);
+        c.ws.close();
+        expect((await savedShapes(roomId)).map((s) => s.id)).toEqual(["first", "newest"]);
+    });
+
     test("cursors reach the others in the room, with the account's name, and aren't saved", async () => {
         const alice = await newUser();
         const bob = await newUser();
