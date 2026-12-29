@@ -163,10 +163,12 @@ export class Game {
   // Touch drawing state
   private isDrawingShape: boolean = false;
   
-  // Palm scrolling and clipboard state
-  private isPalmScrolling: boolean = false;
-  private palmScrollStartX: number = 0;
-  private palmScrollStartY: number = 0;
+  // Two fingers zooming and moving the board: their middle, and how far apart they are
+  private pinch: { x: number; y: number; distance: number } | null = null;
+  // Where a finger went down with a tool that acts once it is lifted
+  private tapAt: { x: number; y: number } | null = null;
+
+  // Clipboard state
   private clipboardShapes: Shape[] = [];
   private clipboardOffsetX: number = 0;
   private clipboardOffsetY: number = 0;
@@ -237,6 +239,7 @@ export class Game {
     this.canvas.removeEventListener("touchstart", this.touchStartHandler);
     this.canvas.removeEventListener("touchmove", this.touchMoveHandler);
     this.canvas.removeEventListener("touchend", this.touchEndHandler);
+    this.canvas.removeEventListener("touchcancel", this.touchCancelHandler);
     
     // Remove keyboard events
     document.removeEventListener("keydown", this.keyDownHandler);
@@ -699,11 +702,6 @@ export class Game {
     this.isPasting = false;
   }
 
-  // Detect palm gesture (3+ fingers)
-  private isPalmGesture(touches: TouchList): boolean {
-    return touches.length >= 3;
-  }
-
   // Styling methods
   setFillColor(color: string) {
     this.currentStyle.fillColor = color;
@@ -1134,21 +1132,81 @@ export class Game {
     this.canvas.addEventListener("touchstart", this.touchStartHandler, { passive: false });
     this.canvas.addEventListener("touchmove", this.touchMoveHandler, { passive: false });
     this.canvas.addEventListener("touchend", this.touchEndHandler, { passive: false });
+    this.canvas.addEventListener("touchcancel", this.touchCancelHandler);
+  }
+
+  // The middle of the first two fingers on the board, and how far apart they are.
+  private measurePinch(touches: TouchList) {
+    const rect = this.canvas.getBoundingClientRect();
+    const a = touches[0]!, b = touches[1]!;
+    return {
+      x: (a.clientX + b.clientX) / 2 - rect.left,
+      y: (a.clientY + b.clientY) / 2 - rect.top,
+      distance: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY))
+    };
+  }
+
+  // Forget what one finger began, because a second one shows it was meant to zoom.
+  private cancelTouch() {
+    const from = this.isDraggingShape || this.isResizing ? this.editedFrom : null;
+    this.editedFrom = null;
+    this.clicked = false;
+    this.isPanning = false;
+    this.isDragging = false;
+    this.isDraggingShape = false;
+    this.isResizing = false;
+    this.resizingHandle = null;
+    this.isDrawingPath = false;
+    this.isDrawingShape = false;
+    this.currentPathPoints = [];
+    this.tapAt = null;
+    // The finger may have moved the shape a little already
+    if (from && this.shapeNow(from.id) && !same(from, this.shapeNow(from.id))) this.setShape(from.id, from);
+    this.clearCanvas();
+  }
+
+  touchCancelHandler = () => {
+    this.cancelTouch();
+    this.pinch = null;
+  };
+
+  // Take over the colors of the shape at this place.
+  private pickColors(worldPos: { x: number; y: number }) {
+    const style = this.getShapeAtPosition(worldPos.x, worldPos.y)?.style;
+    if (!style) return;
+    const { fillColor, strokeColor, textColor } = style;
+    Object.assign(this.currentStyle, { fillColor, strokeColor, textColor });
+    // Show them in the color panel
+    this.canvas.dispatchEvent(new CustomEvent('colorPicked', { detail: { fillColor, strokeColor, textColor } }));
+  }
+
+  // Put a new, empty text at this place, ready for typing.
+  private startText(worldPos: { x: number; y: number }) {
+    const textShape: Shape = {
+      id: this.generateShapeId(),
+      type: "text",
+      x: worldPos.x,
+      y: worldPos.y,
+      text: "",
+      fontSize: 16,
+      color: this.currentStyle.textColor || "#1565C0",
+      style: { ...this.currentStyle }
+    };
+    this.selectedShape = textShape;
+    this.typingId = textShape.id;
+    this.setShape(textShape.id, textShape);
+    this.canvas.dispatchEvent(new CustomEvent('textEdit', { detail: { shapeId: textShape.id, text: "" } }));
+    this.startCursorBlink();
   }
 
   touchStartHandler = (e: TouchEvent) => {
     e.preventDefault();
     console.log('Touch start:', e.touches.length, 'touches');
     
-    // Handle palm scrolling (3+ fingers)
-    if (this.isPalmGesture(e.touches)) {
-      this.isPalmScrolling = true;
-      const touch = e.touches[0];
-      const rect = this.canvas.getBoundingClientRect();
-      this.palmScrollStartX = touch.clientX - rect.left;
-      this.palmScrollStartY = touch.clientY - rect.top;
-      this.canvas.style.cursor = "grab";
-      console.log('Palm scrolling started');
+    // A second finger: zoom and move the board, whatever the tool
+    if (e.targetTouches.length >= 2) {
+      if (!this.pinch) this.cancelTouch();
+      this.pinch = this.measurePinch(e.targetTouches);
       return;
     }
     
@@ -1178,42 +1236,14 @@ export class Game {
         return;
       }
       
-      // Handle erase tool
-      if (this.selectedTool === "erase") {
-        const shape = this.getShapeAtPosition(worldPos.x, worldPos.y);
-        if (shape) {
-          console.log('Erasing shape:', shape.type);
-          this.removeShape(shape.id);
-        }
+      // These act when the finger is lifted, as a second one may still follow
+      if (this.selectedTool === "erase" || this.selectedTool === "text" || this.selectedTool === "colorpicker") {
+        this.tapAt = worldPos;
         return;
       }
 
-      // Handle text tool
-      if (this.selectedTool === "text" as Tool) {
-        // Create a new text shape
-        const textShape: Shape = {
-          id: this.generateShapeId(),
-          type: "text",
-          x: worldPos.x,
-          y: worldPos.y,
-          text: "",
-          fontSize: 16,
-          color: this.currentStyle.textColor || "#1565C0",
-          style: { ...this.currentStyle }
-        };
-        
-        this.selectedShape = textShape;
-        this.typingId = textShape.id;
-        this.setShape(textShape.id, textShape);
-        
-        // Emit event for text editing
-        this.canvas.dispatchEvent(new CustomEvent('textEdit', { 
-          detail: { shapeId: textShape.id, text: "" } 
-        }));
-        
-        // Start cursor blinking
-        this.startCursorBlink();
-        
+      if (this.selectedTool === "hand") {
+        this.isPanning = true;
         return;
       }
       
@@ -1261,7 +1291,7 @@ export class Game {
             }));
           }
         }
-      } else if (this.selectedTool === "rect" || this.selectedTool === "circle" || this.selectedTool === "line" || this.selectedTool === "text") {
+      } else if (this.selectedTool === "rect" || this.selectedTool === "circle" || this.selectedTool === "line") {
         // For drawing tools, don't start panning - allow drawing
         console.log('Starting drawing with tool:', this.selectedTool);
         this.isDrawingShape = true;
@@ -1276,18 +1306,14 @@ export class Game {
   touchMoveHandler = (e: TouchEvent) => {
     e.preventDefault();
     
-    // Handle palm scrolling
-    if (this.isPalmScrolling && this.isPalmGesture(e.touches)) {
-      const touch = e.touches[0];
-      const rect = this.canvas.getBoundingClientRect();
-      const x = touch.clientX - rect.left;
-      const y = touch.clientY - rect.top;
-      
-      const deltaX = x - this.palmScrollStartX;
-      const deltaY = y - this.palmScrollStartY;
-      this.pan(deltaX, deltaY);
-      this.palmScrollStartX = x;
-      this.palmScrollStartY = y;
+    if (this.pinch) {
+      // One finger left over from zooming does nothing
+      if (e.targetTouches.length < 2) return;
+      const now = this.measurePinch(e.targetTouches);
+      const before = this.pinch;
+      this.pinch = now;
+      this.pan(now.x - before.x, now.y - before.y);
+      this.zoom(now.distance / before.distance, now.x, now.y);
       return;
     }
     
@@ -1372,11 +1398,24 @@ export class Game {
     this.clicked = false;
     this.isPanning = false;
     
-    // Finish palm scrolling
-    if (this.isPalmScrolling) {
-      this.isPalmScrolling = false;
-      this.canvas.style.cursor = "crosshair";
-      console.log('Palm scrolling ended');
+    // Zooming ends when all fingers are lifted
+    if (this.pinch) {
+      if (e.targetTouches.length >= 2) this.pinch = this.measurePinch(e.targetTouches);
+      else if (e.targetTouches.length === 0) this.pinch = null;
+      return;
+    }
+
+    if (this.tapAt) {
+      const at = this.tapAt;
+      this.tapAt = null;
+      if (this.selectedTool === "erase") {
+        const shape = this.getShapeAtPosition(at.x, at.y);
+        if (shape) this.removeShape(shape.id);
+      } else if (this.selectedTool === "text") {
+        this.startText(at);
+      } else if (this.selectedTool === "colorpicker") {
+        this.pickColors(at);
+      }
       return;
     }
     
@@ -1399,7 +1438,8 @@ export class Game {
         const shape: Shape = {
           id: this.generateShapeId(),
           type: "path",
-          points: [...this.currentPathPoints]
+          points: [...this.currentPathPoints],
+          style: { ...this.currentStyle }
         };
         console.log('Finished drawing path with', this.currentPathPoints.length, 'points');
         this.addShape(shape);
@@ -1897,17 +1937,6 @@ export class Game {
       });
     }
 
-    // Draw palm scrolling indicator
-    if (this.isPalmScrolling) {
-          this.ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
-    this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-      
-              this.ctx.fillStyle = "#000000";
-      this.ctx.font = "24px Arial";
-      this.ctx.textAlign = "center";
-      this.ctx.fillText("Palm Scrolling Active", this.canvas.width / 2, this.canvas.height / 2);
-    }
-
     // Draw clipboard indicator
     if (this.clipboardShapes.length > 0) {
       this.ctx.fillStyle = "rgba(76, 205, 196, 0.2)";
@@ -1947,59 +1976,19 @@ export class Game {
         return;
       }
 
-      // Handle color picker tool
-      if (this.selectedTool === "colorpicker" as Tool) {
-        const shape = this.getShapeAtPosition(worldPos.x, worldPos.y);
-        if (shape && shape.style) {
-          // Copy the shape's colors to current style
-          this.currentStyle.fillColor = shape.style.fillColor;
-          this.currentStyle.strokeColor = shape.style.strokeColor;
-          this.currentStyle.textColor = shape.style.textColor;
-          
-          // Emit event to update UI
-          this.canvas.dispatchEvent(new CustomEvent('colorPicked', { 
-            detail: { 
-              fillColor: shape.style.fillColor,
-              strokeColor: shape.style.strokeColor,
-              textColor: shape.style.textColor
-            } 
-          }));
-          
-          console.log('Color picked from shape:', {
-            fillColor: shape.style.fillColor,
-            strokeColor: shape.style.strokeColor,
-            textColor: shape.style.textColor
-          });
-        }
+      if (this.selectedTool === "hand") {
+        this.isPanning = true;
+        this.canvas.style.cursor = "grabbing";
         return;
       }
 
-      // Handle text tool
-      if (this.selectedTool === "text" as Tool) {
-        // Create a new text shape
-        const textShape: Shape = {
-          id: this.generateShapeId(),
-          type: "text",
-          x: worldPos.x,
-          y: worldPos.y,
-          text: "",
-          fontSize: 16,
-          color: this.currentStyle.textColor || "#1565C0",
-          style: { ...this.currentStyle }
-        };
-        
-        this.selectedShape = textShape;
-        this.typingId = textShape.id;
-        this.setShape(textShape.id, textShape);
-        
-        // Emit event for text editing
-        this.canvas.dispatchEvent(new CustomEvent('textEdit', { 
-          detail: { shapeId: textShape.id, text: "" } 
-        }));
-        
-        // Start cursor blinking
-        this.startCursorBlink();
-        
+      if (this.selectedTool === "colorpicker") {
+        this.pickColors(worldPos);
+        return;
+      }
+
+      if (this.selectedTool === "text") {
+        this.startText(worldPos);
         return;
       }
 
@@ -2067,6 +2056,12 @@ export class Game {
     this.clicked = false;
 
     if (e.button === 0) { // Left click
+      if (this.selectedTool === "hand") {
+        this.isPanning = false;
+        this.canvas.style.cursor = "grab";
+        return;
+      }
+
       // Finish resizing
       if (this.isResizing) {
         this.isResizing = false;
@@ -2174,6 +2169,9 @@ export class Game {
       this.sendEdit(this.selectedShape, true);
       return;
     }
+
+    // The mouse was let go outside the board
+    if (this.selectedTool === "hand" && e.buttons === 0) this.isPanning = false;
 
     if (this.isPanning) {
       const deltaX = x - this.startX;
@@ -2299,6 +2297,7 @@ export class Game {
     this.canvas.addEventListener("touchmove", this.touchMoveHandler, { passive: false });
 
     this.canvas.addEventListener("click", (e) => {
+      if (this.selectedTool === "hand") return;
       const rect = this.canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;

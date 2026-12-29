@@ -314,7 +314,7 @@ test("Download on an empty board says there is nothing to download", async ({ pa
 
 test("nothing covers the drawing tools, on phones or larger screens", async ({ page }) => {
     await openNewBoard(page);
-    const tools = ["Pencil", "Rectangle", "Circle", "Line", "Text", "Eraser", "Color Picker"];
+    const tools = ["Hand", "Pencil", "Rectangle", "Circle", "Line", "Text", "Eraser", "Color Picker"];
     for (const [width, height] of [[320, 568], [360, 640], [390, 780], [640, 360], [768, 1024], [1280, 720]] as const) {
         await page.setViewportSize({ width, height });
         const covered = await page.evaluate((names) => names.filter((name) => {
@@ -328,6 +328,9 @@ test("nothing covers the drawing tools, on phones or larger screens", async ({ p
             });
         }), tools);
         expect(covered, `covered at ${width} x ${height}`).toEqual([]);
+        if (width >= 360) {
+            for (const name of tools) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+        }
     }
     // The labels only tell something, so drawing starts under them as well.
     await page.setViewportSize({ width: 390, height: 780 });
@@ -445,6 +448,89 @@ test("a board that doesn't exist says so instead of opening empty", async ({ pag
     await page.goto(`/canvas/${await newRoom(user.token)}`);
     await openBoard(page);
     await expect(message).toHaveCount(0);
+});
+
+test("on a phone, two fingers zoom and move the board with any tool, and draw nothing", async ({ browser }) => {
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
+    const page = await context.newPage();
+    const { roomId } = await openNewBoard(page);
+    const box = (await page.locator("canvas").boundingBox())!;
+    const cdp = await context.newCDPSession(page);
+    type Point = [number, number];
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", points: Point[]) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x: box.x + x, y: box.y + y, id })) });
+    /** Fingers go down one after the other, move together in small steps, and are lifted one by one. */
+    const fingers = async (from: Point[], to: Point[]) => {
+        for (let n = 1; n <= from.length; n++) await send("touchStart", from.slice(0, n));
+        for (let i = 1; i <= 5; i++) {
+            await send("touchMove", from.map(([x, y], f) => [x + ((to[f]![0] - x) * i) / 5, y + ((to[f]![1] - y) * i) / 5]));
+        }
+        for (let n = to.length - 1; n >= 0; n--) await send("touchEnd", to.slice(0, n));
+    };
+    const pick = (name: string) => page.getByRole("button", { name, exact: true }).tap();
+    const inkAt = (x: number, y1: number, y2: number) => inkIn(page, { x1: box.x + x - 4, y1: box.y + y1, x2: box.x + x + 4, y2: box.y + y2 });
+    const paths = async () => (await savedShapes(roomId)).filter((s) => s.type === "path");
+
+    // One finger draws, in the chosen color.
+    await page.getByTitle("#0D47A1").tap();
+    await pick("Pencil");
+    await fingers([[150, 300]], [[150, 380]]);
+    await expect.poll(async () => (await paths()).length).toBe(1);
+    const [drawn] = await paths();
+    expect((drawn as any).style?.strokeColor).toBe("#0D47A1");
+
+    // Spreading two fingers to twice the distance makes everything twice as large, around their middle.
+    await fingers([[100, 410], [200, 410]], [[50, 410], [250, 410]]);
+    await expect.poll(() => inkAt(150, 200, 290)).toBeGreaterThan(50);
+    expect(await inkAt(150, 356, 400)).toBe(0);
+
+    // Moving both moves the board, also when they start on a drawing. Every tool leaves it as it was.
+    let x = 150;
+    for (const tool of ["Line", "Eraser", "Text", "Color Picker", "Hand"]) {
+        await pick(tool);
+        const to = x === 150 ? 210 : 150;
+        await fingers([[x, 270], [x + 80, 270]], [[to, 270], [to + 80, 270]]);
+        await expect.poll(() => inkAt(to, 200, 340), tool).toBeGreaterThan(50);
+        expect(await inkAt(x, 200, 340), tool).toBe(0);
+        x = to;
+    }
+
+    // With the hand, one finger moves the board too.
+    await fingers([[x, 270]], [[150, 270]]);
+    await expect.poll(() => inkAt(150, 200, 340)).toBeGreaterThan(50);
+
+    // The color picker takes over the color of the drawing you tap.
+    await page.getByTitle("#90CAF9").tap();
+    await pick("Color Picker");
+    await fingers([[150, 270]], [[150, 270]]);
+    await pick("Rectangle");
+    await fingers([[200, 400]], [[260, 450]]);
+    await expect.poll(async () => (await savedShapes(roomId)).filter((s) => s.type === "rect").map((s: any) => s.style.strokeColor)).toEqual(["#0D47A1"]);
+
+    // And the eraser still erases with a tap.
+    expect(await paths()).toEqual([drawn]);
+    expect(await savedShapes(roomId)).toHaveLength(2);
+    await pick("Eraser");
+    await fingers([[150, 270]], [[150, 270]]);
+    await expect.poll(async () => (await paths()).length).toBe(0);
+    await context.close();
+});
+
+test("the hand moves the board with a mouse, and changes no drawing", async ({ page }) => {
+    const { roomId } = await openNewBoard(page);
+    const box = (await page.locator("canvas").boundingBox())!;
+    const inkAt = (x: number) => inkIn(page, { x1: box.x + x - 4, y1: box.y + 210, x2: box.x + x + 4, y2: box.y + 290 });
+    await dragOnBoard(page, { x: 300, y: 200 }, { x: 300, y: 300 });
+    await expect.poll(async () => (await savedShapes(roomId)).length).toBe(1);
+    const before = await savedShapes(roomId);
+
+    await page.getByRole("button", { name: "Hand", exact: true }).click();
+    await dragOnBoard(page, { x: 300, y: 250 }, { x: 400, y: 250 });
+    await expect.poll(() => inkAt(400)).toBeGreaterThan(50);
+    // Letting go ends it.
+    await page.mouse.move(box.x + 600, box.y + 260);
+    expect(await inkAt(400)).toBeGreaterThan(50);
+    expect(await savedShapes(roomId)).toEqual(before);
 });
 
 test("a small note tells the others who is drawing, and covers nothing", async ({ page, browser }) => {
