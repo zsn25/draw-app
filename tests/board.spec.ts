@@ -255,12 +255,15 @@ async function downloadPicture(page: Page) {
 test("Download saves the whole drawing, without the grid or outlines", async ({ page }) => {
     // Both shapes are outside what the board shows when it opens.
     const roomId = await roomWithShapes({ x: -900, y: -700 }, { x: 700, y: 500 });
+    const typing = new Promise<void>((resolve) => page.on("websocket", (ws) => ws.on("framesent", ({ payload }) => {
+        if (String(payload).includes('"edit_shape"')) resolve();
+    })));
     await openNewBoard(page, roomId);
     // Text being typed is selected, so it has an outline on the board.
     await page.getByRole("button", { name: "Text", exact: true }).click();
     await page.locator("canvas").click({ position: { x: 500, y: 300 } });
     // The board takes key presses once it has shared the empty text a second time.
-    await expect.poll(async () => (await savedShapes(roomId)).filter((s) => s.type === "text").length).toBe(2);
+    await typing;
     await page.keyboard.type("Hello");
     await expect.poll(async () => (await savedShapes(roomId)).some((s) => s.type === "text" && s.text === "Hello")).toBe(true);
 
