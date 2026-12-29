@@ -311,6 +311,29 @@ test("Download on an empty board says there is nothing to download", async ({ pa
     expect(downloads).toBe(0);
 });
 
+test("nothing covers the drawing tools, on phones or larger screens", async ({ page }) => {
+    await openNewBoard(page);
+    const tools = ["Pencil", "Rectangle", "Circle", "Line", "Text", "Eraser", "Color Picker"];
+    for (const [width, height] of [[320, 568], [360, 640], [390, 780], [640, 360], [768, 1024], [1280, 720]] as const) {
+        await page.setViewportSize({ width, height });
+        const covered = await page.evaluate((names) => names.filter((name) => {
+            const button = document.querySelector(`button[aria-label="${name}"], button[title="${name}"]`)!;
+            const box = button.getBoundingClientRect();
+            // Its middle and near its corners, where that part of it is on the screen
+            return [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]].some(([x, y]) => {
+                const at = { x: box.left + box.width * x!, y: box.top + box.height * y! };
+                if (at.x < 0 || at.x >= innerWidth) return false;
+                return !button.contains(document.elementFromPoint(at.x, at.y));
+            });
+        }), tools);
+        expect(covered, `covered at ${width} x ${height}`).toEqual([]);
+    }
+    // The labels only tell something, so drawing starts under them as well.
+    await page.setViewportSize({ width: 390, height: 780 });
+    const label = (await page.getByText("Connected", { exact: true }).boundingBox())!;
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.tagName, { x: label.x + 10, y: label.y + 10 })).toBe("CANVAS");
+});
+
 /** Presses the mouse at one point of the board and lets go at another. */
 async function dragOnBoard(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
     await page.locator("canvas").hover({ position: from });
