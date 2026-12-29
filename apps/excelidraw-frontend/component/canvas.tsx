@@ -1,7 +1,7 @@
 import { initDraw } from "@/draw";
 import { useEffect, useRef, useState } from "react";
 import { IconButton } from "./IconButton";
-import { Circle, Pencil, RectangleHorizontalIcon, Eraser, Users, Settings, Undo2, Redo2, Palette, X, Minus, Brain, Sparkles, Upload, Shapes, Layout, Type, Wand2, Download as DownloadIcon, Copy, Trash2, Layers, Eye, EyeOff, Droplets, Pipette, PenLine } from "lucide-react";
+import { Circle, Pencil, RectangleHorizontalIcon, Eraser, Users, Settings, Undo2, Redo2, Palette, X, Minus, Brain, Sparkles, Upload, Shapes, Layout, Type, Wand2, Download as DownloadIcon, Copy, Trash2, Hand, Layers, Eye, EyeOff, Droplets, Pipette, PenLine } from "lucide-react";
 import { Game } from "@/draw/Game";
 import { AI_ENABLED, getMLBackendUrl } from "@/config";
 import { DrawingIndicator } from "./DrawingIndicator";
@@ -11,7 +11,7 @@ import { ShareButton } from "./ShareButton";
 import { LiveCursors } from "./LiveCursors";
 
 
-export type Tool = "circle" | "rect" | "line" | "erase" | "pencil" | "text" | "colorpicker";
+export type Tool = "hand" | "circle" | "rect" | "line" | "erase" | "pencil" | "text" | "colorpicker";
 
 interface AIAnalysisResult {
   shapes?: any;
@@ -138,6 +138,9 @@ export function Canvas({
         // Update cursor style based on selected tool
         if (canvasRef.current) {
             switch (selectedTool) {
+                case "hand":
+                    canvasRef.current.style.cursor = "grab";
+                    break;
                 case "colorpicker":
                     canvasRef.current.style.cursor = "crosshair";
                     break;
@@ -647,8 +650,14 @@ export function Canvas({
                 <LiveCursors roomId={roomId} socket={socket} game={game} canvasRef={canvasRef} />
 
                 {/* Mobile Toolbar - Bottom */}
-                <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 bg-white/95 backdrop-blur-md rounded-2xl p-3 border border-gray-200/60 shadow-lg">
-                    <div className="flex items-center space-x-2">
+                <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 w-max bg-white/95 backdrop-blur-md rounded-2xl p-2 sm:p-3 border border-gray-200/60 shadow-lg">
+                    <div className="flex items-center space-x-1 sm:space-x-2">
+                        <IconButton
+                            icon={<Hand size={16} />}
+                            activated={selectedTool === "hand"}
+                            onClick={() => setSelectedTool("hand")}
+                            label="Hand"
+                        />
                         <IconButton
                             icon={<Pencil size={16} />}
                             activated={selectedTool === "pencil"}
@@ -771,7 +780,7 @@ export function Canvas({
                                 ? 'bg-green-50 text-green-700 border-green-200' 
                                 : 'bg-blue-50 text-blue-700 border-blue-200'
                         }`}>
-                            {isPanning ? '🔄 Panning active' : '💡 Tap & drag to pan'}
+                            {isPanning ? '🔄 Panning active' : '💡 Pinch or scroll to zoom'}
                         </div>
                         
                         {liveAIShape && (
@@ -1004,7 +1013,9 @@ export function Canvas({
                         </div>
                         <div className="text-gray-600 text-xs space-y-1 max-h-32 overflow-y-auto">
                             <p>• <strong>Touch and drag</strong> to draw shapes</p>
-                            <p>• <strong>Pinch to zoom</strong>, <strong>two-finger pan</strong></p>
+                            <p>• <strong>Pinch to zoom</strong>, or scroll with a mouse</p>
+                            <p>• <strong>Tap the hand</strong> to move the board without drawing</p>
+                            <p>• <strong>Tap the dropper</strong>, then a shape, to use its colors</p>
                             <p>• <strong>Tap text tool</strong>, then tap canvas to type</p>
                             <p>• <strong>Tap color palette</strong> for styling options</p>
                             {AI_ENABLED && <p>• <strong>Tap AI button</strong> for smart features</p>}
