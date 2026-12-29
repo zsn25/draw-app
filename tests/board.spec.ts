@@ -397,12 +397,14 @@ test("signing out works from a board and the rooms page, and closes boards in ot
     expect(await page.evaluate(() => localStorage.getItem("authToken"))).toBeNull();
 });
 
-test("the sign-in page offers nothing that doesn't work", async ({ page }) => {
-    await page.goto("/signin");
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-    await expect(page.locator('a[href="#"]')).toHaveCount(0);
-    // There is no "Remember me": every login is remembered until signing out.
-    await expect(page.getByRole("checkbox")).toHaveCount(0);
+test("the sign-in and sign-up pages offer nothing that doesn't work", async ({ page }) => {
+    for (const [path, button] of [["/signin", "Sign in"], ["/signup", "Create account"]] as const) {
+        await page.goto(path);
+        await expect(page.getByRole("button", { name: button })).toBeVisible();
+        await expect(page.locator('a[href="#"]')).toHaveCount(0);
+        // No "Remember me", as every login is remembered until signing out, and no terms to agree to.
+        await expect(page.getByRole("checkbox")).toHaveCount(0);
+    }
 });
 
 test("a small note tells the others who is drawing, and covers nothing", async ({ page, browser }) => {
@@ -695,7 +697,6 @@ test("someone new who opens a board link gets to the board after signing up", as
     await page.getByPlaceholder("Enter your name").fill(`Tester ${id}`);
     await page.getByPlaceholder("you@example.com").fill(email);
     await page.getByPlaceholder("••••••••").fill(password);
-    await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "Create account" }).click();
 
     await page.waitForURL((url) => url.pathname === "/signin");
