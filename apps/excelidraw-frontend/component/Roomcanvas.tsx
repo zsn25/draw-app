@@ -276,7 +276,7 @@ export function RoomCanvas({roomId}: {roomId: string}) {
     }
 
     return (
-        <div className="h-screen">
+        <div className="h-dvh">
             <Canvas roomId={roomId} socket={socket} />
         </div>
     );

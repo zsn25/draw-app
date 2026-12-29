@@ -563,6 +563,7 @@ export class Game {
       if (shape.text.trim()) this.record([{ id, from: null, to: shape }]);
       else this.setShape(id, null);
     }
+    this.clearCanvas();
     this.canvas.dispatchEvent(new CustomEvent('typingFinished'));
   }
 
@@ -1937,8 +1938,8 @@ export class Game {
       this.drawSmoothPath(this.currentPathPoints, previewStyle);
     }
 
-    // Draw resize handles for selected shape
-    if (this.selectedShape && (this.selectedShape.type === "rect" || this.selectedShape.type === "circle" || this.selectedShape.type === "text")) {
+    // Draw resize handles for selected shape, except on a text being typed, which they would cover
+    if (this.selectedShape && this.selectedShape.id !== this.typingId && (this.selectedShape.type === "rect" || this.selectedShape.type === "circle" || this.selectedShape.type === "text")) {
       const handles = this.getResizeHandles(this.selectedShape);
       
       console.log('Drawing', handles.length, 'resize handles for', this.selectedShape.type);

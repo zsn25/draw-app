@@ -577,7 +577,8 @@ export function Canvas({
     // Text functions removed - now handled by Game.ts as shapes
 
     return (
-        <div className="h-screen bg-white flex flex-col overflow-hidden">
+        // As high as what is visible, and clear of a phone's own buttons, which can cover the bottom
+        <div className="h-dvh pb-[env(safe-area-inset-bottom)] bg-white flex flex-col overflow-hidden">
             {/* Mobile Header */}
             <div className="bg-white border-b border-gray-200 px-3 py-2 flex-shrink-0">
                 <div className="flex items-center justify-between">
