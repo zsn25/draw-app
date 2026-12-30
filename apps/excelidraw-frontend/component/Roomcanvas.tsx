@@ -1,10 +1,13 @@
 "use client";
 
 import { getCanvasPath, getWsUrl } from "@/config";
-import { initDraw } from "@/draw";
+
 import { useEffect, useRef, useState } from "react";
-import {Canvas } from "./canvas";
-import { Wifi, WifiOff, RefreshCw, AlertCircle } from "lucide-react";
+import { Canvas } from "./canvas";
+import { plainButton, primaryButton } from "./styles";
+import { LogoMark } from "./Logo";
+import { PageCard } from "./PageCard";
+import { RefreshCw } from "lucide-react";
 import Link from "next/link";
 
 /** Whether a board could have this number. The server can't look up larger ones. */
@@ -19,7 +22,6 @@ function sendToSignIn(roomId: string, expired: boolean) {
 
 export function RoomCanvas({roomId}: {roomId: string}) {
     const [socket, setSocket] = useState<WebSocket | null>(null);
-    const [isConnecting, setIsConnecting] = useState(false);
     const [connectionError, setConnectionError] = useState<string | null>(null);
     const [notFound, setNotFound] = useState(!isBoardNumber(roomId));
     const [retryCount, setRetryCount] = useState(0);
@@ -33,7 +35,6 @@ export function RoomCanvas({roomId}: {roomId: string}) {
             return;
         }
 
-        setIsConnecting(true);
         setConnectionError(null);
 
         try {
@@ -44,7 +45,6 @@ export function RoomCanvas({roomId}: {roomId: string}) {
             ws.onopen = () => {
                 console.log("WebSocket connected successfully");
                 setSocket(ws);
-                setIsConnecting(false);
                 setRetryCount(0);
                 
                 // Join the room
@@ -83,7 +83,6 @@ export function RoomCanvas({roomId}: {roomId: string}) {
             ws.onclose = (event) => {
                 console.log("WebSocket closed:", event.code, event.reason);
                 setSocket(null);
-                setIsConnecting(false);
                 
                 if (retryTimeoutRef.current) {
                     clearTimeout(retryTimeoutRef.current);
@@ -112,7 +111,6 @@ export function RoomCanvas({roomId}: {roomId: string}) {
         } catch (error) {
             console.error("Error creating WebSocket:", error);
             setConnectionError("Failed to create WebSocket connection.");
-            setIsConnecting(false);
         }
     };
 
@@ -168,109 +166,37 @@ export function RoomCanvas({roomId}: {roomId: string}) {
     // Without this the board would open empty, and nothing drawn on it would be saved.
     if (notFound) {
         return (
-            <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-                <div className="max-w-md w-full space-y-4 bg-white p-8 rounded-xl shadow-lg text-center">
-                    <AlertCircle className="mx-auto h-12 w-12 text-indigo-600" />
-                    <h1 className="text-2xl font-bold text-gray-900">This board doesn&apos;t exist</h1>
-                    <p className="text-sm text-gray-600">
-                        Check the number or the link, or ask the person who shared it for a new one.
-                    </p>
-                    <Link
-                        href="/room"
-                        className="block w-full py-3 px-4 rounded-md text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 transition-colors"
-                    >
-                        Go to rooms
-                    </Link>
-                </div>
-            </div>
+            <PageCard title="This board doesn't exist" intro="Check the number or the link, or ask the person who shared it for a new one.">
+                <Link href="/room" className={`${primaryButton} w-full`}>Go to rooms</Link>
+            </PageCard>
         );
     }
 
     if (connectionError) {
         return (
-            <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 flex items-center justify-center p-4">
-                <div className="max-w-md w-full space-y-6 bg-white/10 backdrop-blur-md p-8 rounded-2xl border border-white/20 shadow-2xl text-center">
-                    <div className="flex justify-center">
-                        <div className="w-16 h-16 bg-red-500/20 rounded-full flex items-center justify-center">
-                            <AlertCircle className="w-8 h-8 text-red-400" />
-                        </div>
-                    </div>
-                    <div className="space-y-2">
-                        <h2 className="text-white text-xl font-semibold">Connection Error</h2>
-                        <p className="text-white/70">{connectionError}</p>
-                    </div>
-                    <div className="space-y-3">
-                        <button 
-                            onClick={() => {
-                                setConnectionError(null);
-                                setRetryCount(0);
-                                connectWebSocket();
-                            }}
-                            className="w-full bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-medium transition-colors duration-200 flex items-center justify-center space-x-2"
-                        >
-                            <RefreshCw className="w-4 h-4" />
-                            <span>Retry Connection</span>
-                        </button>
-                        <button 
-                            onClick={() => window.location.href = '/signin'}
-                            className="w-full bg-white/10 hover:bg-white/20 text-white px-6 py-3 rounded-xl font-medium transition-colors duration-200"
-                        >
-                            Back to Sign In
-                        </button>
-                    </div>
-                </div>
-            </div>
-        );
-    }
-
-    if (isConnecting) {
-        return (
-            <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 flex items-center justify-center p-4">
-                <div className="max-w-md w-full space-y-6 bg-white/10 backdrop-blur-md p-8 rounded-2xl border border-white/20 shadow-2xl text-center">
-                    <div className="flex justify-center">
-                        <div className="w-16 h-16 bg-blue-500/20 rounded-full flex items-center justify-center">
-                            <Wifi className="w-8 h-8 text-blue-400 animate-pulse" />
-                        </div>
-                    </div>
-                    <div className="space-y-2">
-                        <h2 className="text-white text-xl font-semibold">Connecting to server...</h2>
-                        <p className="text-white/70">Establishing secure connection</p>
-                    </div>
-                    <div className="flex justify-center">
-                        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-400"></div>
-                    </div>
-                    {retryCount > 0 && (
-                        <p className="text-white/50 text-sm">Retry attempt {retryCount}</p>
-                    )}
-                </div>
-            </div>
+            <PageCard title="The board was disconnected" intro={`${connectionError}. What you drew before that is saved.`}>
+                <button
+                    onClick={() => {
+                        setConnectionError(null);
+                        setRetryCount(0);
+                        connectWebSocket();
+                    }}
+                    className={`${primaryButton} w-full`}
+                >
+                    <RefreshCw size={16} /> Connect again
+                </button>
+                <Link href="/room" className={`${plainButton} mt-3 w-full`}>Go to rooms</Link>
+            </PageCard>
         );
     }
 
     if (!socket) {
         return (
-            <div className="min-h-screen bg-gradient-to-br from-gray-900 via-gray-800 to-gray-900 flex items-center justify-center p-4">
-                <div className="max-w-md w-full space-y-6 bg-white/10 backdrop-blur-md p-8 rounded-2xl border border-white/20 shadow-2xl text-center">
-                    <div className="flex justify-center">
-                        <div className="w-16 h-16 bg-gray-500/20 rounded-full flex items-center justify-center">
-                            <WifiOff className="w-8 h-8 text-gray-400" />
-                        </div>
-                    </div>
-                    <div className="space-y-2">
-                        <h2 className="text-white text-xl font-semibold">No connection</h2>
-                        <p className="text-white/70">Unable to establish connection</p>
-                    </div>
-                    <button 
-                        onClick={() => {
-                            setRetryCount(0);
-                            connectWebSocket();
-                        }}
-                        className="w-full bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 rounded-xl font-medium transition-colors duration-200 flex items-center justify-center space-x-2"
-                    >
-                        <Wifi className="w-4 h-4" />
-                        <span>Connect</span>
-                    </button>
-                </div>
+            <div className="squared flex h-dvh flex-col items-center justify-center gap-4 bg-paper p-4 text-center text-ink">
+                <span className="animate-bounce"><LogoMark size={52} /></span>
+                <p role="status" className="font-display text-xl font-bold">{retryCount > 0 ? "Connecting again..." : "Opening the board..."}</p>
+                {/* The hosted server sleeps when nobody uses it */}
+                <p className="max-w-xs text-sm text-muted">{retryCount > 0 ? "The connection was lost. This page keeps trying." : "The first time in a while, this can take up to a minute."}</p>
             </div>
         );
     }

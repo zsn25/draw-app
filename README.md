@@ -2,14 +2,16 @@
 
 A real-time collaborative whiteboard. Everyone in a room draws on the same board, sees each change instantly, and finds the board exactly as they left it after a refresh.
 
-![A DrawSync board: two rectangles labelled You and Teammate, connected to a circle labelled Live sync](docs/screenshot-board.png)
+![A DrawSync board with a launch plan drawn on it, and the drawing tools below](docs/screenshot-board.png)
 
 ## Features
 
 - **Real-time collaboration**: shapes, edits and erases are broadcast to everyone in the room over WebSockets, with a live participant count.
 - **Live cursors**: see where everyone else is pointing, with the name on their account. Positions are passed on, never saved.
 - **Saved automatically**: every change is stored in PostgreSQL *before* it is broadcast, so a refresh or a late joiner always sees the full board.
-- **Drawing tools**: rectangles, circles, freehand pencil and text. Move, resize, erase, undo and redo.
+- **Drawing tools**: rectangles, diamonds, circles, arrows, lines, freehand pencil and text. Choose colors, line styles, corners and opacity. Move, resize, duplicate, reorder, erase, undo and redo.
+- **Files and pictures**: save a board to a file and open it on another, open Excalidraw files, and export a drawing as PNG or SVG.
+- **Light and dark theme**, and a page color and pattern for each board.
 - **Infinite canvas**: pan and zoom. Shapes are stored in world coordinates, so they keep their place at any screen size.
 - **Accounts and rooms**: sign up, sign in with JWT, create a room or join one by its ID.
 - **Share links**: the Share button copies the board's link. Someone new can sign up from it and land on that board. Boards aren't private: anyone with an account can open one by its ID.
@@ -158,7 +160,8 @@ To use a browser you already have instead of downloading one, set `PW_CHANNEL=ms
   - see another person's cursor at the right spot at any zoom, and see it go when they leave or stop moving;
   - shapes land under the pointer, the people counter follows others joining and leaving, and the board opens without sliding;
   - the background grid covers the whole board and moves with the drawing;
-  - Download saves a picture of the whole drawing, without the grid, and says so when there is nothing to save;
+  - Export image saves a picture of the whole drawing, without the grid, and says so when there is nothing to save;
+  - boards save to files and open again, Excalidraw files open, and the theme, page and shape styles work;
   - Undo and Redo change only what you did yourself, for everyone, and leave alone what someone else has changed since.
 
 Every push to `main` and every pull request runs the build and all tests on Node 22 and 26 in [GitHub Actions](.github/workflows/ci.yml), against PostgreSQL started from `docker-compose.yml`.

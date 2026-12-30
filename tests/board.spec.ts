@@ -5,12 +5,11 @@ import { nextPath } from "../apps/excelidraw-frontend/lib/nextPath";
 import { CreateUserSchema } from "../packages/common/src/types";
 import { connect, newRoom, newUser, oldSecretToken, post, savedShapes } from "./helpers";
 
-/** Closes the welcome dialog and quick tips, then waits for the live connection. */
+/** Waits for the live connection, and closes the welcome dialog of a first visit. */
 async function openBoard(page: Page) {
-    await page.getByRole("button", { name: "Get Started" }).click();
-    const tips = page.getByRole("button", { name: "Close quick tips" });
-    if (await tips.isVisible()) await tips.click();
     await expect(page.getByText("Connected", { exact: true })).toBeVisible();
+    const start = page.getByRole("button", { name: "Get Started" });
+    if (await start.isVisible()) await start.click();
 }
 
 /**
@@ -219,9 +218,10 @@ async function roomWithShapes(rect: { x: number; y: number }, circle: { x: numbe
     return roomId;
 }
 
-/** Clicks Download and measures the picture: its size, and the box around each colour in it. */
+/** Exports the board as PNG and measures the picture: its size, and the box around each colour in it. */
 async function downloadPicture(page: Page) {
-    const [download] = await Promise.all([page.waitForEvent("download"), page.getByTitle("Download").click()]);
+    await chooseInMenu(page, "Export image");
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "PNG", exact: true }).click()]);
     const base64 = (await readFile(await download.path())).toString("base64");
     const picture = await page.evaluate(async (data) => {
         const blob = await (await fetch("data:image/png;base64," + data)).blob();
@@ -253,18 +253,14 @@ async function downloadPicture(page: Page) {
     return { name: download.suggestedFilename(), ...picture };
 }
 
-test("Download saves the whole drawing, without the grid or outlines", async ({ page }) => {
+test("Export image saves the whole drawing, without the grid or outlines", async ({ page }) => {
     // Both shapes are outside what the board shows when it opens.
     const roomId = await roomWithShapes({ x: -900, y: -700 }, { x: 700, y: 500 });
-    const typing = new Promise<void>((resolve) => page.on("websocket", (ws) => ws.on("framesent", ({ payload }) => {
-        if (String(payload).includes('"edit_shape"')) resolve();
-    })));
     await openNewBoard(page, roomId);
     // Text being typed is selected, so it has an outline on the board.
     await page.getByRole("button", { name: "Text", exact: true }).click();
     await page.locator("canvas").click({ position: { x: 500, y: 300 } });
-    // The board takes key presses once it has shared the empty text a second time.
-    await typing;
+    await expect(page.getByLabel("Text on the board")).toBeFocused();
     await page.keyboard.type("Hello");
     await expect.poll(async () => (await savedShapes(roomId)).some((s) => s.type === "text" && s.text === "Hello")).toBe(true);
 
@@ -289,7 +285,7 @@ test("Download saves the whole drawing, without the grid or outlines", async ({ 
     expect(await downloadPicture(page)).toEqual(picture);
 });
 
-test("Download scales a very large drawing down to fit", async ({ page }) => {
+test("Export image scales a very large drawing down to fit", async ({ page }) => {
     const roomId = await roomWithShapes({ x: -20_000, y: -3_000 }, { x: 20_000, y: 3_000 });
     await openNewBoard(page, roomId);
     const { width, height, boxes } = await downloadPicture(page);
@@ -299,22 +295,23 @@ test("Download scales a very large drawing down to fit", async ({ page }) => {
     expect(boxes.green!.right).toBeGreaterThan(width * 0.99);
 });
 
-test("Download on an empty board says there is nothing to download", async ({ page }) => {
+test("Export image on an empty board says that it is empty", async ({ page }) => {
     await openNewBoard(page);
     // Clicking with the Text tool without typing starts an empty text, which doesn't count.
     await page.getByRole("button", { name: "Text", exact: true }).click();
     await page.locator("canvas").click({ position: { x: 500, y: 300 } });
     let downloads = 0;
     page.on("download", () => downloads++);
-    await page.getByTitle("Download").click();
-    await expect(page.getByText("Nothing to download yet")).toBeVisible();
-    await expect(page.getByText("Nothing to download yet")).toHaveCount(0, { timeout: 6_000 });
+    await chooseInMenu(page, "Export image");
+    await expect(page.getByText("The board is empty")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByText("The board is empty")).toHaveCount(0, { timeout: 6_000 });
     expect(downloads).toBe(0);
 });
 
 test("nothing covers the drawing tools, on phones or larger screens", async ({ page }) => {
     await openNewBoard(page);
-    const tools = ["Hand", "Pencil", "Rectangle", "Circle", "Line", "Text", "Eraser", "Color Picker"];
+    const tools = ["Select", "Hand", "Pencil", "Rectangle", "Diamond", "Circle", "Arrow", "Line", "Text", "Eraser", "Color Picker", "Undo", "Zoom in", "Menu"];
     for (const [width, height] of [[320, 568], [360, 640], [390, 780], [640, 360], [768, 1024], [1280, 720]] as const) {
         await page.setViewportSize({ width, height });
         const covered = await page.evaluate((names) => names.filter((name) => {
@@ -374,8 +371,11 @@ test("joining a room by its name or number opens its board", async ({ page }) =>
 test("signing out works from a board and the rooms page, and closes boards in other tabs", async ({ page, context }) => {
     const signOut = page.getByRole("button", { name: "Sign out" });
     const { user, roomId } = await openNewBoard(page);
-    // The board's top bar still fits on a small phone.
+    // The board's top bar and menu still fit on a small phone.
     await page.setViewportSize({ width: 320, height: 568 });
+    await expect(page.getByRole("button", { name: "Share" })).toBeInViewport({ ratio: 1 });
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await signOut.scrollIntoViewIfNeeded();
     await expect(signOut).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
@@ -472,12 +472,14 @@ test("on a phone, two fingers zoom and move the board with any tool, and draw no
     const paths = async () => (await savedShapes(roomId)).filter((s) => s.type === "path");
 
     // One finger draws, in the chosen color.
-    await page.getByTitle("#0D47A1").tap();
     await pick("Pencil");
+    await pick("Colors and lines");
+    await pick("Red stroke");
+    await pick("Colors and lines");
     await fingers([[150, 300]], [[150, 380]]);
     await expect.poll(async () => (await paths()).length).toBe(1);
     const [drawn] = await paths();
-    expect((drawn as any).style?.strokeColor).toBe("#0D47A1");
+    expect((drawn as any).style?.strokeColor).toBe("#E03131");
 
     // Spreading two fingers to twice the distance makes everything twice as large, around their middle.
     await fingers([[100, 410], [200, 410]], [[50, 410], [250, 410]]);
@@ -500,12 +502,15 @@ test("on a phone, two fingers zoom and move the board with any tool, and draw no
     await expect.poll(() => inkAt(150, 200, 340)).toBeGreaterThan(50);
 
     // The color picker takes over the color of the drawing you tap.
-    await page.getByTitle("#90CAF9").tap();
+    await pick("Pencil");
+    await pick("Colors and lines");
+    await pick("Green stroke");
+    await pick("Colors and lines");
     await pick("Color Picker");
     await fingers([[150, 270]], [[150, 270]]);
     await pick("Rectangle");
     await fingers([[200, 400]], [[260, 450]]);
-    await expect.poll(async () => (await savedShapes(roomId)).filter((s) => s.type === "rect").map((s: any) => s.style.strokeColor)).toEqual(["#0D47A1"]);
+    await expect.poll(async () => (await savedShapes(roomId)).filter((s) => s.type === "rect").map((s: any) => s.style.strokeColor)).toEqual(["#E03131"]);
 
     // And the eraser still erases with a tap.
     expect(await paths()).toEqual([drawn]);
@@ -685,12 +690,15 @@ test("a small note tells the others who is drawing, and covers nothing", async (
     await expect(note).toBeVisible();
     const covered = await other.evaluate(() => [...document.querySelectorAll("button")].filter((button) => {
         const box = button.getBoundingClientRect();
+        // Hidden on this screen
+        if (!box.width) return false;
         return !button.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
     }).map((button) => button.title || button.ariaLabel || button.textContent));
     expect(covered).toEqual([]);
 
     // Still drawing: the note stays for as long as new shapes keep coming.
     await page.waitForTimeout(2000);
+    await page.getByRole("button", { name: "Rectangle", exact: true }).click();
     await dragOnBoard(page, { x: 200, y: 250 }, { x: 300, y: 300 });
     await page.waitForTimeout(2000);
     await expect(note).toBeVisible();
@@ -1015,4 +1023,258 @@ test("a rejected login is sent to sign in and comes back to the board", async ({
     await page.getByRole("button", { name: "Sign in" }).click();
     await page.waitForURL(`**/canvas/${roomId}`);
     await openBoard(page);
+});
+
+/** Opens the menu and chooses something in it. */
+async function chooseInMenu(page: Page, name: string) {
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("group", { name: "Main menu" }).getByRole("button", { name }).click();
+}
+
+const pickTool = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
+
+test("a board can be saved to a file and opened on another board, for everyone and as one step", async ({ page, browser }) => {
+    const { roomId } = await openNewBoard(page);
+    await chooseInMenu(page, "Save to file");
+    await expect(page.getByText("The board is empty")).toBeVisible();
+    for (const [tool, x] of [["Rectangle", 200], ["Diamond", 350], ["Circle", 500], ["Arrow", 650]] as const) {
+        await pickTool(page, tool);
+        await dragOnBoard(page, { x, y: 150 }, { x: x + 100, y: 250 });
+    }
+    await pickTool(page, "Pencil");
+    await dragOnBoard(page, { x: 200, y: 350 }, { x: 300, y: 400 });
+    await expect.poll(async () => (await savedShapes(roomId)).length).toBe(5);
+    const looks = (shapes: any[]) => shapes.map(({ id, ...shape }) => shape);
+    const drawn = looks(await savedShapes(roomId));
+
+    const [download] = await Promise.all([page.waitForEvent("download"), chooseInMenu(page, "Save to file")]);
+    expect(download.suggestedFilename()).toBe(`drawsync-board-${roomId}.drawsync`);
+    const file = { name: "plan.drawsync", mimeType: "application/json", buffer: await readFile(await download.path()) };
+
+    const otherContext = await browser.newContext();
+    const other = await otherContext.newPage();
+    const { roomId: target } = await openNewBoard(other);
+    const watching = await otherContext.newPage();
+    await watching.goto(other.url());
+    await openBoard(watching);
+    await other.getByLabel("File to open").setInputFiles(file);
+    await expect(other.getByText("Opened 5 shapes")).toBeVisible();
+    await expect.poll(async () => looks(await savedShapes(target))).toEqual(drawn);
+    await expect.poll(() => inkIn(watching, { x1: 0, y1: 0, x2: 1280, y2: 700 })).toBeGreaterThan(200);
+    // On a board that isn't empty it asks. Adding keeps what is there.
+    await other.getByLabel("File to open").setInputFiles(file);
+    await other.getByRole("button", { name: "Add it to this board" }).click();
+    await expect.poll(async () => (await savedShapes(target)).length).toBe(10);
+    await other.getByTitle("Undo", { exact: true }).click();
+    await expect.poll(async () => (await savedShapes(target)).length).toBe(5);
+    await other.getByLabel("File to open").setInputFiles(file);
+    await other.getByRole("button", { name: "Replace what is there" }).click();
+    await expect(other.getByText("Opened 5 shapes")).toBeVisible();
+    await expect.poll(async () => (await savedShapes(target)).length).toBe(5);
+    await otherContext.close();
+});
+
+test("an Excalidraw file opens, and other files say what is wrong", async ({ page }) => {
+    const { roomId } = await openNewBoard(page);
+    const open = (name: string, content: unknown) => page.getByLabel("File to open").setInputFiles({
+        name, mimeType: "application/json", buffer: Buffer.from(typeof content === "string" ? content : JSON.stringify(content)),
+    });
+    for (const bad of ["not json", { some: "thing" }]) {
+        await open("bad.json", bad);
+        await expect(page.getByText("This isn't a DrawSync or Excalidraw file")).toBeVisible();
+    }
+    await open("odd.drawsync", { type: "drawsync", shapes: [{ type: "rect", x: "1", y: 0, width: 5, height: 5 }, { type: "page" }, null] });
+    await expect(page.getByText("There is nothing to open in this file")).toBeVisible();
+    expect(await savedShapes(roomId)).toEqual([]);
+
+    const look = { strokeColor: "#1e1e1e", backgroundColor: "#ffc9c9", strokeWidth: 2, strokeStyle: "dashed", opacity: 50 };
+    await open("drawing.excalidraw", {
+        type: "excalidraw", version: 2, appState: { viewBackgroundColor: "#fdf8ec" }, elements: [
+            { type: "ellipse", x: 0, y: 0, width: 120, height: 80, ...look },
+            { type: "arrow", x: 10, y: 10, width: 50, height: 50, points: [[0, 0], [50, 50]], ...look },
+            { type: "text", x: 0, y: 100, text: "One\nTwo", fontSize: 20, lineHeight: 1.25, fontFamily: 5, ...look },
+            { type: "image", x: 0, y: 0, width: 10, height: 10, ...look },
+            { type: "rectangle", isDeleted: true, x: 0, y: 0, width: 10, height: 10, ...look },
+        ],
+    });
+    await expect(page.getByText("Opened 4 shapes. 1 could not be opened.")).toBeVisible();
+    await expect.poll(async () => (await savedShapes(roomId)).filter((s) => s.type !== "page")).toMatchObject([
+        { type: "rect", form: "ellipse", width: 120, height: 80, style: { fillColor: "#ffc9c9", opacity: 0.5, strokeStyle: { type: "dashed" } } },
+        { type: "line", arrow: true, startX: 10, endX: 60 },
+        { type: "text", text: "One", y: 100, font: "hand" },
+        { type: "text", text: "Two", y: 125 },
+    ]);
+    await expect.poll(async () => (await savedShapes(roomId)).find((s) => s.type === "page")).toMatchObject({ background: "#fdf8ec", pattern: "none" });
+});
+
+test("a picture can be exported without background, in dark colors and as SVG", async ({ page }) => {
+    const roomId = await roomWithShapes({ x: -100, y: -50 }, { x: 150, y: 0 });
+    await openNewBoard(page, roomId);
+    const save = async (kind: string, ...switches: string[]) => {
+        await chooseInMenu(page, "Export image");
+        for (const name of switches) await page.getByRole("switch", { name }).click({ force: true });
+        const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: kind, exact: true }).click()]);
+        await expect(page.getByRole("dialog")).toHaveCount(0);
+        return { name: download.suggestedFilename(), data: await readFile(await download.path()) };
+    };
+    const corner = (data: Buffer) => page.evaluate(async (base64) => {
+        const image = await createImageBitmap(await (await fetch("data:image/png;base64," + base64)).blob());
+        const ctx = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+        ctx.drawImage(image, 0, 0);
+        return [...ctx.getImageData(2, 2, 1, 1).data];
+    }, data.toString("base64"));
+    expect(await corner((await save("PNG")).data)).toEqual([255, 255, 255, 255]);
+    expect((await corner((await save("PNG", "Background")).data))[3]).toBe(0);
+    const [r, , , a] = await corner((await save("PNG", "Dark colors")).data);
+    expect(r).toBeLessThan(40);
+    expect(a).toBe(255);
+    const svg = await save("SVG");
+    expect(svg.name).toBe(`drawsync-board-${roomId}.svg`);
+    const text = svg.data.toString();
+    expect(text).toContain("#ff0000");
+    expect(await page.evaluate((svg) => new DOMParser().parseFromString(svg, "image/svg+xml").querySelector("parsererror") === null, text)).toBe(true);
+});
+
+test("the theme is dark or light as you choose, and stays so", async ({ page }) => {
+    const { roomId } = await openNewBoard(page);
+    const surface = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor.match(/\d+/g)!.map(Number)[0]!);
+    expect(await surface()).toBeGreaterThan(200);
+    await chooseInMenu(page, "Dark");
+    await expect.poll(surface).toBeLessThan(60);
+    // The board is shown dark, while the shapes keep their colors.
+    await expect(page.locator("canvas")).toHaveCSS("filter", /invert/);
+    await page.reload();
+    await openBoard(page);
+    expect(await surface()).toBeLessThan(60);
+    await page.goto("/room");
+    expect(await surface()).toBeLessThan(60);
+    await page.goto(`/canvas/${roomId}`);
+    await openBoard(page);
+    await chooseInMenu(page, "Light");
+    await expect.poll(surface).toBeGreaterThan(200);
+    await page.keyboard.press("Escape");
+    expect(await savedShapes(roomId)).toEqual([]);
+
+    // Without a choice it is the device's.
+    await chooseInMenu(page, "Same as device");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect.poll(surface).toBeLessThan(60);
+});
+
+test("the page's color and pattern change for everyone and are saved", async ({ page, browser }) => {
+    const { roomId } = await openNewBoard(page);
+    const otherContext = await browser.newContext();
+    const other = await otherContext.newPage();
+    await openNewBoard(other, roomId);
+    const looks = (p: Page) => p.locator("canvas").evaluate((canvas) => {
+        const { width, height } = canvas as HTMLCanvasElement;
+        const { data } = (canvas as HTMLCanvasElement).getContext("2d")!.getImageData(0, 0, width, height);
+        const colors = new Set<string>();
+        for (let i = 0; i < data.length; i += 4) colors.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+        return colors.size === 1 ? [...colors][0] : "pattern";
+    });
+    expect(await looks(other)).toBe("pattern");
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: "Plain", exact: true }).click();
+    await page.getByRole("button", { name: "Mint page" }).click();
+    for (const p of [page, other]) await expect.poll(() => looks(p)).toBe("238,250,242");
+    await other.reload();
+    await openBoard(other);
+    await expect.poll(() => looks(other)).toBe("238,250,242");
+    await otherContext.close();
+});
+
+test("new shapes can be drawn in any direction, selected, styled, moved, copied and removed", async ({ page }) => {
+    const { roomId } = await openNewBoard(page);
+    const shapes = () => savedShapes(roomId) as Promise<any[]>;
+    // Up and to the left, which has to end up the same
+    await page.keyboard.press("r");
+    await dragOnBoard(page, { x: 400, y: 300 }, { x: 300, y: 200 });
+    await expect.poll(async () => (await shapes()).length).toBe(1);
+    expect((await shapes())[0]).toMatchObject({ type: "rect", width: 100, height: 100 });
+    // Drawing selects the shape, and its style can be changed right away.
+    await page.getByRole("button", { name: "Red fill" }).click();
+    await page.getByRole("button", { name: "Dashed line" }).click();
+    await page.getByRole("button", { name: "Thick line" }).click();
+    await page.getByRole("button", { name: "Round corners" }).click();
+    const styled = { rounded: true, style: { fillColor: "#FFC9C9", strokeWidth: 8, strokeStyle: { type: "dashed" } } };
+    await expect.poll(async () => (await shapes())[0]).toMatchObject(styled);
+    await page.waitForTimeout(800);
+
+    await dragOnBoard(page, { x: 350, y: 250 }, { x: 450, y: 250 });
+    await expectFilled([page], [{ x: 320, y: 250 }], [false]);
+    const [moved] = await shapes();
+    await page.keyboard.press("Control+d");
+    await expect.poll(async () => (await shapes()).length).toBe(2);
+    expect((await shapes())[1]).toMatchObject({ ...styled, x: moved.x + 20, y: moved.y + 20 });
+    await page.getByRole("button", { name: "Send to back" }).click();
+    await expect.poll(async () => (await shapes())[1].z).toBe(-1);
+    await page.keyboard.press("Delete");
+    await expect.poll(shapes).toEqual([moved]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await shapes()).length).toBe(2);
+
+    // A click with a tool makes no shape. Text can be moved with the mouse.
+    await page.keyboard.press("d");
+    await page.locator("canvas").click({ position: { x: 700, y: 500 } });
+    await page.keyboard.press("t");
+    await page.locator("canvas").click({ position: { x: 600, y: 400 } });
+    await page.keyboard.type("rdo");
+    await page.keyboard.press("Enter");
+    const text = async () => (await shapes()).find((s) => s.type === "text");
+    await expect.poll(async () => (await text())?.text).toBe("rdo");
+    const before = await text();
+    await page.keyboard.press("v");
+    await dragOnBoard(page, { x: 608, y: 408 }, { x: 708, y: 458 });
+    await expect.poll(async () => { const t = await text(); return [t.x - before.x, t.y - before.y]; }).toEqual([100, 50]);
+    expect(await shapes()).toHaveLength(3);
+
+    // Clearing asks first, and is one step.
+    await chooseInMenu(page, "Clear the board");
+    await page.getByRole("button", { name: "Clear it" }).click();
+    await expect.poll(shapes).toEqual([]);
+    await page.getByTitle("Undo", { exact: true }).click();
+    await expect.poll(async () => (await shapes()).length).toBe(3);
+});
+
+test("the zoom buttons zoom, go back and show everything", async ({ page }) => {
+    await openNewBoard(page, await roomWithShapes({ x: -3000, y: -100 }, { x: 3000, y: 100 }));
+    const percent = page.getByTitle("Back to 100%");
+    await expect(percent).toHaveText("100%");
+    await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+    await expect(percent).toHaveText("120%");
+    await percent.click();
+    await expect(percent).toHaveText("100%");
+    const size = page.viewportSize()!;
+    const ink = () => inkIn(page, { x1: 0, y1: 0, x2: size.width, y2: size.height });
+    expect(await ink()).toBe(0);
+    await page.getByRole("button", { name: "Show everything" }).click();
+    await expect.poll(ink).toBeGreaterThan(50);
+});
+
+test("the text options stay above a phone's keyboard", async ({ browser }) => {
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
+    const page = await context.newPage();
+    await openNewBoard(page);
+    await page.getByRole("button", { name: "Text", exact: true }).tap();
+    await page.touchscreen.tap(100, 250);
+    await expect(page.getByLabel("Text on the board")).toBeFocused();
+    // Android makes only the visual viewport smaller
+    await page.evaluate(() => {
+        Object.defineProperty(visualViewport!, "height", { value: 440 });
+        visualViewport!.dispatchEvent(new Event("resize"));
+    });
+    const options = page.getByRole("group", { name: "Text options" });
+    await expect.poll(async () => { const box = (await options.boundingBox())!; return box.y + box.height; }).toBeLessThan(440);
+    await context.close();
+});
+
+test("the rooms page lists the boards opened lately, until signing out", async ({ page }) => {
+    const { roomId } = await openNewBoard(page);
+    await page.goto("/room");
+    await page.getByRole("link", { name: `Room ${roomId}` }).click();
+    await openBoard(page);
+    await chooseInMenu(page, "Sign out");
+    await page.waitForURL("**/signin");
+    expect(await page.evaluate(() => localStorage.getItem("drawsync-recent-boards"))).toBeNull();
 });

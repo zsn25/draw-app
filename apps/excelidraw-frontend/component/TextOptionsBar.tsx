@@ -1,5 +1,6 @@
 import { Bold, Minus, Plus } from "lucide-react";
 import { TEXT_FONTS, TEXT_SIZES, type TextFont, type TextOptions } from "@/draw/textOptions";
+import { floating } from "./styles";
 
 const COLORS = [
     ["Black", "#000000"], ["Gray", "#757575"], ["Blue", "#1565C0"], ["Green", "#2E7D32"],
@@ -7,8 +8,8 @@ const COLORS = [
 ] as const;
 
 const button = (pressed = false) =>
-    `w-8 h-8 rounded border flex items-center justify-center text-sm transition-colors disabled:opacity-30 ${
-        pressed ? "bg-gray-900 border-gray-900 text-white" : "bg-white border-gray-200 text-gray-700"
+    `flex h-8 w-8 items-center justify-center rounded-lg text-sm transition-colors disabled:opacity-30 ${
+        pressed ? "bg-accent text-white" : "text-ink enabled:hover:bg-hover"
     }`;
 
 /** Font, size, boldness and color, for the selected text and the next ones. */
@@ -21,7 +22,7 @@ export function TextOptionsBar({ options, onChange }: { options: TextOptions; on
             aria-label="Text options"
             // Keeps the focus on the text being typed, or a phone would close its keyboard
             onMouseDown={(e) => e.preventDefault()}
-            className="absolute bottom-20 left-1/2 -translate-x-1/2 w-max z-10 bg-white/95 backdrop-blur-md rounded-2xl p-2 border border-gray-200/60 shadow-lg space-y-2"
+            className={`pointer-events-auto w-max space-y-2 p-2 ${floating}`}
         >
             <div className="flex items-center justify-center space-x-1">
                 {(Object.keys(TEXT_FONTS) as TextFont[]).map((font) => (
@@ -38,14 +39,14 @@ export function TextOptionsBar({ options, onChange }: { options: TextOptions; on
                     </button>
                 ))}
                 <button onClick={() => onChange({ bold: !options.bold })} className={button(options.bold)} aria-label="Bold" title="Bold" aria-pressed={options.bold}>
-                    <Bold size={14} />
+                    <Bold size={15} />
                 </button>
                 <button onClick={() => smaller && onChange({ size: smaller })} disabled={!smaller} className={button()} aria-label="Smaller text" title="Smaller text">
-                    <Minus size={14} />
+                    <Minus size={15} />
                 </button>
-                <span className="w-6 text-center text-xs text-gray-700" title="Text size">{Math.round(options.size)}</span>
+                <span className="w-6 text-center text-xs tabular-nums text-ink" title="Text size">{Math.round(options.size)}</span>
                 <button onClick={() => larger && onChange({ size: larger })} disabled={!larger} className={button()} aria-label="Larger text" title="Larger text">
-                    <Plus size={14} />
+                    <Plus size={15} />
                 </button>
             </div>
             <div className="flex items-center justify-between px-1">
@@ -53,12 +54,13 @@ export function TextOptionsBar({ options, onChange }: { options: TextOptions; on
                     <button
                         key={color}
                         onClick={() => onChange({ color })}
-                        className={`w-7 h-7 rounded-full border border-gray-300 ${options.color.toUpperCase() === color ? "ring-2 ring-gray-900 ring-offset-1" : ""}`}
-                        style={{ backgroundColor: color }}
+                        className={`shown-color h-7 w-7 rounded-full border border-black/10 ${options.color.toUpperCase() === color ? "ring-2 ring-accent ring-offset-2 ring-offset-surface" : ""}`}
                         aria-label={`${name} text`}
                         title={`${name} text`}
                         aria-pressed={options.color.toUpperCase() === color}
-                    />
+                    >
+                        <span style={{ backgroundColor: color }} />
+                    </button>
                 ))}
             </div>
         </div>

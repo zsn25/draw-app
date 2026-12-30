@@ -1,18 +1,20 @@
-"use client"
-import axios from 'axios';
-import React, { useEffect, useState } from 'react';
-import { PenTool, Mail, Lock, User } from 'lucide-react';
-import { getBackendUrl } from '@/config';
-import { useRouter } from 'next/navigation';
-import { nextPath } from '@/lib/nextPath';
+"use client";
+import React, { useEffect, useState } from "react";
+import axios from "axios";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { getBackendUrl } from "@/config";
+import { nextPath } from "@/lib/nextPath";
+import { primaryButton } from "@/component/styles";
+import { Field, PageCard, Problem, problemOf } from "@/component/PageCard";
 
-function Home() {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-
-  const [signinLink, setSigninLink] = useState('/signin');
-
+export default function SignUp() {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [signinLink, setSigninLink] = useState("/signin");
   const router = useRouter();
 
   // Keep the page to continue to after signing in, such as a shared board.
@@ -23,128 +25,34 @@ function Home() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
+    setLoading(true);
+    setProblem("");
     try {
-      const res = await axios.post(`${getBackendUrl()}/signup`,{
-        email,
-        password,
-        name
-      })
-      if (!res.data.userId) {
-        throw new Error(res.data.message ?? "Sign-up failed.");
-      }
-      alert("You are successfully signed up!");
-      router.push(signinLink);
-    } catch (error: unknown) {
-      const errorMessage = axios.isAxiosError(error)
-        ? error.response?.data?.message ?? error.message
-        : error instanceof Error ? error.message : "Something went wrong";
-      alert(`Error: ${errorMessage}`);
+      const { data } = await axios.post(`${getBackendUrl()}/signup`, { email, password, name });
+      if (!data.userId) throw new Error(data.message ?? "Couldn't create the account. Please try again.");
+      router.push(`${signinLink}${signinLink.includes("?") ? "&" : "?"}created=1`);
+    } catch (error) {
+      setProblem(problemOf(error));
+      setLoading(false);
     }
   };
+
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="flex justify-center">
-          <PenTool className="h-12 w-12 text-blue-600" />
-        </div>
-        <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
-          Create your account
-        </h2>
-        <p className="mt-2 text-center text-sm text-gray-600">
-          Already have an account?{' '}
-          <a href={signinLink} className="font-medium text-blue-600 hover:text-blue-500">
-            Sign in
-          </a>
-        </p>
-      </div>
-
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
-        <div className="bg-white py-8 px-4 shadow sm:rounded-lg sm:px-10">
-          <form className="space-y-6" onSubmit={handleSubmit}>
-            <div>
-              <label htmlFor="name" className="block text-sm font-medium text-gray-700">
-                Full name
-              </label>
-              <div className="mt-1 relative rounded-md shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <User className="h-5 w-5 text-gray-400" />
-                </div>
-                <input
-                  id="name"
-                  name="name"
-                  type="text"
-                  autoComplete="name"
-                  required
-                  className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-md leading-5 bg-white placeholder-gray-500 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-                  placeholder="Enter your name"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-700">
-                Email address
-              </label>
-              <div className="mt-1 relative rounded-md shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Mail className="h-5 w-5 text-gray-400" />
-                </div>
-                <input
-                  id="email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-md leading-5 bg-white placeholder-gray-500 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-700">
-                Password
-              </label>
-              <div className="mt-1 relative rounded-md shadow-sm">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <Lock className="h-5 w-5 text-gray-400" />
-                </div>
-                <input
-                  id="password"
-                  name="password"
-                  type="password"
-                  autoComplete="new-password"
-                  aria-describedby="password-hint"
-                  required
-                  className="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-md leading-5 bg-white placeholder-gray-500 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </div>
-              <p id="password-hint" className="mt-2 text-sm text-gray-500">
-                At least 8 characters, with a capital letter, a small letter and a symbol such as ! ? @ or #
-              </p>
-            </div>
-
-            <div>
-              <button
-                type="submit"
-                className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
-              >
-                Create account
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    </div>
+    <PageCard
+      title="Create your account"
+      intro={<>Already have an account? <Link href={signinLink} className="font-medium text-accent-ink underline underline-offset-2">Sign in</Link></>}
+    >
+      <form className="space-y-5" onSubmit={handleSubmit}>
+        <Field label="Full name" id="name" type="text" autoComplete="name" required placeholder="Enter your name" value={name} onChange={(e) => setName(e.target.value)} />
+        <Field label="Email address" id="email" type="email" autoComplete="email" required placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Field
+          label="Password" id="password" type="password" autoComplete="new-password" required placeholder="••••••••"
+          hint="At least 8 characters, with a capital letter, a small letter and a symbol such as ! ? @ or #"
+          value={password} onChange={(e) => setPassword(e.target.value)}
+        />
+        <Problem>{problem}</Problem>
+        <button type="submit" disabled={loading} className={`${primaryButton} w-full`}>{loading ? "Creating..." : "Create account"}</button>
+      </form>
+    </PageCard>
   );
 }
-
-export default Home;
