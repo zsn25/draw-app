@@ -178,19 +178,30 @@ export function Canvas({ roomId, socket }: { roomId: string; socket: WebSocket }
         };
     }, []);
 
-    const saveFile = useCallback(() => {
+    // For what needs the whole board, which takes a moment to load
+    const whenLoaded = useCallback(async () => {
+        if (!game?.isLoading) return;
+        notify("The board is still loading");
+        await game.loaded;
+        setMessage(null);
+    }, [game, notify]);
+
+    const saveFile = useCallback(async () => {
+        await whenLoaded();
         if (!game || game.isEmpty) {
             notify("The board is empty");
             return;
         }
         saveAs(new Blob([game.saveFile()], { type: "application/json" }), `drawsync-board-${roomId}.drawsync`);
         notify("Board saved to a file");
-    }, [game, notify, roomId]);
+    }, [game, notify, roomId, whenLoaded]);
 
-    const exportImage = useCallback(() => {
+    const openIfDrawn = useCallback(async (next: "export" | "clear") => {
+        await whenLoaded();
         if (!game || game.isEmpty) notify("The board is empty");
-        else setDialog("export");
-    }, [game, notify]);
+        else setDialog(next);
+    }, [game, notify, whenLoaded]);
+    const exportImage = useCallback(() => openIfDrawn("export"), [openIfDrawn]);
 
     const openShapes = useCallback((text: string, replace: boolean) => {
         setFile(null);
@@ -209,9 +220,10 @@ export function Canvas({ roomId, socket }: { roomId: string; socket: WebSocket }
             return;
         }
         const text = await chosen.text();
+        await whenLoaded();
         if (game.isEmpty) openShapes(text, true);
         else setFile({ name: chosen.name, text });
-    }, [game, notify, openShapes]);
+    }, [game, notify, openShapes, whenLoaded]);
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
@@ -312,7 +324,7 @@ export function Canvas({ roomId, socket }: { roomId: string; socket: WebSocket }
                                     onOpen={() => fileInputRef.current?.click()}
                                     onSave={saveFile}
                                     onExport={exportImage}
-                                    onClear={() => (game?.isEmpty ? notify("The board is empty") : setDialog("clear"))}
+                                    onClear={() => openIfDrawn("clear")}
                                     onHelp={() => setDialog("help")}
                                 />
                             )}

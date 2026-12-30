@@ -80,6 +80,11 @@ export class Game {
   private ctx: CanvasRenderingContext2D;
   public existingShapes: Shape[] = [];
   private page: Page = DEFAULT_PAGE;
+  // While the saved shapes are loading: what changed since, which is newer than what was saved.
+  // Null: it was erased.
+  private changedWhileLoading: Map<string, Shape | Page | null> | null = new Map();
+  /** Resolves when the saved shapes are on the board. */
+  public readonly loaded: Promise<void>;
   // What this person did, newest last. Each step is everything one action changed.
   private undoSteps: Change[][] = [];
   private redoSteps: Change[][] = [];
@@ -138,7 +143,7 @@ export class Game {
     this.fitCanvas();
     this.resizeObserver.observe(canvas);
 
-    this.init();
+    this.loaded = this.init();
     this.socket.onmessage = this.onMessage;
     canvas.addEventListener("mousedown", this.onMouseDown);
     canvas.addEventListener("dblclick", this.onDoubleClick);
@@ -179,9 +184,17 @@ export class Game {
 
   private async init() {
     const saved: (Shape | Page)[] = await getExistingShapes(this.roomId);
+    const changed = this.changedWhileLoading ?? new Map<string, Shape | Page | null>();
+    this.changedWhileLoading = null;
     const page = saved.find((shape) => shape.id === PAGE_ID);
-    if (page) this.page = toPage(page);
-    this.existingShapes = saved.filter((shape): shape is Shape => shape.id !== PAGE_ID);
+    if (page && !changed.has(PAGE_ID)) this.page = toPage(page);
+    const known = new Set(saved.map(({ id }) => id));
+    const shapes = [
+      ...saved.map((shape) => (changed.has(shape.id) ? changed.get(shape.id) : shape)),
+      ...[...changed.values()].filter((shape) => shape && !known.has(shape.id)),
+    ].filter((shape): shape is Shape => !!shape && shape.id !== PAGE_ID);
+    // One that is being dragged can be further than what was sent
+    this.existingShapes = shapes.map((shape) => this.shapeNow(shape.id) ?? shape);
     this.clearCanvas();
   }
 
@@ -279,6 +292,7 @@ export class Game {
   }
 
   private sendChange(type: ChangeType, id: string, shape: Shape | Page | null, extra: object = {}) {
+    this.changedWhileLoading?.set(id, shape);
     const sent = this.sentChanges.get(id) ?? [];
     sent.push({ type, json: JSON.stringify(shape), at: Date.now() });
     this.sentChanges.set(id, sent);
@@ -310,6 +324,7 @@ export class Game {
     if (message.type === "edit_shape" || message.type === "draw") {
       const { shape } = message;
       if (!shape?.type || !shape.id || this.isOutdated(message.type, shape.id, shape)) return;
+      this.changedWhileLoading?.set(shape.id, shape);
       if (shape.id === PAGE_ID) this.page = toPage(shape);
       else if (message.type === "edit_shape") {
         if (same(this.shapeNow(shape.id), shape)) return;
@@ -321,6 +336,7 @@ export class Game {
       this.requestRedraw();
     } else if (message.type === "erase" && typeof message.shapeId === "string") {
       if (this.isOutdated("erase", message.shapeId, null)) return;
+      this.changedWhileLoading?.set(message.shapeId, null);
       this.takeAway(message.shapeId);
       this.requestRedraw();
     }
@@ -449,6 +465,11 @@ export class Game {
 
   /** The board's background, for everyone. */
   public setPage(change: Partial<Pick<Page, "background" | "pattern">>) {
+    // The rest of the page isn't known yet
+    if (this.isLoading) {
+      this.loaded.then(() => this.setPage(change));
+      return;
+    }
     this.page = { ...this.page, ...change };
     this.sendEdit(this.page, false);
     this.clearCanvas();
@@ -519,6 +540,10 @@ export class Game {
   }
 
   // ---- The whole board
+
+  public get isLoading() {
+    return !!this.changedWhileLoading;
+  }
 
   public get isEmpty() {
     return !boundsOfAll(this.existingShapes);
