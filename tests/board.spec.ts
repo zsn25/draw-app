@@ -1401,3 +1401,46 @@ test("on a phone, a finger selects several shapes, and two still zoom", async ({
     await expect.poll(async () => (await savedShapes(roomId)).length).toBe(2);
     await context.close();
 });
+
+test("while a board is still loading, nothing gets lost and it isn't called empty", async ({ page }) => {
+    const roomId = await roomWithShapes({ x: -300, y: -50 }, { x: 150, y: 0 });
+    const [red] = (await savedShapes(roomId)) as any[];
+    // What was saved is fetched right away, but reaches the page only later
+    let arrive = () => {};
+    const arrived = new Promise<void>((resolve) => { arrive = resolve; });
+    await page.route("**/chats/*", async (route) => {
+        const response = await route.fetch();
+        await arrived;
+        await route.fulfill({ response });
+    });
+    const asked = page.waitForRequest("**/chats/*");
+    await openNewBoard(page, roomId);
+    await asked;
+
+    // Meanwhile someone else draws and erases, and so do you.
+    const user = await newUser();
+    const other = connect(user.token);
+    await other.opened;
+    other.send({ type: "join_room", roomId });
+    await expect.poll(() => other.messages.some((m) => m.type === "participant_count_update")).toBe(true);
+    const theirs = { ...red, id: randomBytes(8).toString("hex"), x: -100 };
+    other.send({ type: "draw", roomId, shape: theirs });
+    other.send({ type: "erase", roomId, shapeId: red.id });
+    await pickTool(page, "Rectangle");
+    await dragOnBoard(page, { x: 300, y: 150 }, { x: 380, y: 220 });
+    await expect.poll(async () => (await savedShapes(roomId)).length).toBe(3);
+
+    await chooseInMenu(page, "Export image");
+    await expect(page.getByText("The board is still loading")).toBeVisible();
+    arrive();
+    await expect(page.getByRole("dialog", { name: "Export image" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // The board has what is saved, no more and no less.
+    const [download] = await Promise.all([page.waitForEvent("download"), chooseInMenu(page, "Save to file")]);
+    const file = JSON.parse(await readFile(await download.path(), "utf8"));
+    const places = (shapes: any[]) => shapes.map((s) => [s.type, s.x ?? s.centerX]).sort();
+    expect(places(file.shapes)).toEqual(places((await savedShapes(roomId)) as any[]));
+    expect(file.shapes).toHaveLength(3);
+    other.ws.close();
+});
