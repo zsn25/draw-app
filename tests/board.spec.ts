@@ -516,6 +516,31 @@ test("on a phone, two fingers zoom and move the board with any tool, and draw no
     await context.close();
 });
 
+test("the toolbar stays above the phone's own buttons", async ({ browser }) => {
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
+    const page = await context.newPage();
+    await openNewBoard(page);
+    const toolBottom = async () => {
+        const tool = (await page.getByRole("button", { name: "Pencil", exact: true }).boundingBox())!;
+        return tool.y + tool.height;
+    };
+    expect(await toolBottom()).toBeLessThan(780);
+    // Some phones draw their buttons over the bottom of the page, and tell how high they are.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride" as any, { insets: { bottom: 48 } });
+    await expect.poll(toolBottom).toBeLessThan(780 - 48);
+    // Others leave less room than 100vh says, which only the dynamic height knows.
+    expect(await page.evaluate(() => {
+        const board = document.querySelector("canvas")!.parentElement!.parentElement!;
+        const rules = [...document.styleSheets].flatMap((sheet) => {
+            const all = (list: CSSRuleList): CSSRule[] => [...list].flatMap((r) => [r, ...("cssRules" in r ? all((r as CSSGroupingRule).cssRules) : [])]);
+            return all(sheet.cssRules);
+        });
+        return rules.filter((r): r is CSSStyleRule => r instanceof CSSStyleRule && !!r.style.height && board.matches(r.selectorText)).map((r) => r.style.height);
+    })).toEqual(["100dvh"]);
+    await context.close();
+});
+
 test("on a phone, the Text tool opens a field to type in", async ({ browser }) => {
     const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
     const page = await context.newPage();
@@ -550,7 +575,17 @@ test("on a phone, the Text tool opens a field to type in", async ({ browser }) =
     await page.keyboard.insertText(" phonee");
     await page.keyboard.press("Backspace");
     await expect.poll(texts).toEqual(["Hello phone"]);
+    // The green squares to resize it by would cover its first and last letters.
+    const squares = () => page.evaluate(() => {
+        const canvas = document.querySelector("canvas")!;
+        const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] === 0x4e && data[i + 1] === 0xcd && data[i + 2] === 0xc4) count++;
+        return count;
+    });
+    expect(await squares()).toBe(0);
     await page.keyboard.press("Enter");
+    await expect.poll(squares).toBeGreaterThan(50);
     expect(await typing()).toBe(false);
 
     // Closing the keyboard ends typing as well, and a text left empty doesn't stay.
