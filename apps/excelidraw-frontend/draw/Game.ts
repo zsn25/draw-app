@@ -34,8 +34,9 @@ export interface BoardState {
   zoom: number;
   canUndo: boolean;
   canRedo: boolean;
-  // The kind of shape that is selected
+  // The kind of shape that is selected. Of several, the first that isn't a text.
   selected: Shape["type"] | null;
+  selectedCount: number;
   style: StyleOptions;
   text: TextOptions;
   page: Page;
@@ -57,12 +58,19 @@ type Action =
   | { kind: "pan"; x: number; y: number }
   | { kind: "draw"; start: Point; end: Point }
   | { kind: "path"; points: Point[] }
-  | { kind: "move"; from: Shape; start: Point }
+  // onClick: what stays selected if it turns out to be only a click
+  | { kind: "move"; from: Shape[]; start: Point; started: boolean; sentAt: number; onClick: string[] }
+  | { kind: "select"; start: Point; end: Point; kept: string[] }
   | { kind: "resize"; from: Shape; start: Point; handle: string }
   | { kind: "erase"; start: Point; started: boolean; erased: Change[] }
   | { kind: "pick"; start: Point };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** The box with these two points as opposite corners. */
+const between = (a: Point, b: Point): Box => ({
+  left: Math.min(a.x, b.x), top: Math.min(a.y, b.y), right: Math.max(a.x, b.x), bottom: Math.max(a.y, b.y),
+});
 
 const MIN_SCALE = 0.1;
 const MAX_SCALE = 5;
@@ -76,7 +84,7 @@ export class Game {
   private undoSteps: Change[][] = [];
   private redoSteps: Change[][] = [];
   // The latest small change, such as a color, so that quick ones in a row become one step
-  private lastQuickStep: { step: Change[]; at: number } | null = null;
+  private lastQuickStep: { step: Change[]; of: string; at: number } | null = null;
   // The text being typed, and what it was before. It becomes one step when it is finished.
   private typing: { id: string; from: Shape | null } | null = null;
   // Changes of our own that the server hasn't sent back yet, by shape
@@ -87,8 +95,11 @@ export class Game {
   private tool: Tool = "pencil";
   // Whether a tool stays chosen after drawing with it
   private keepTool = false;
-  private selectedShape: Shape | null = null;
-  private clipboard: Shape | null = null;
+  // The ids of the selected shapes
+  private selection: string[] = [];
+  // What was selected before the mouse button or finger went down
+  private selectionBefore: string[] = [];
+  private clipboard: Shape[] = [];
   private action: Action | null = null;
   private spaceDown = false;
   // Two fingers zooming and moving the board: their middle, and how far apart they are
@@ -184,9 +195,11 @@ export class Game {
 
   private announce() {
     if (!this.onState) return;
-    const shape = this.selectedShape;
+    const selected = this.selectedShapes;
+    const shape = selected.find(({ type }) => type !== "text") ?? selected[0];
     const style = shape?.style ?? this.currentStyle;
     const text = shape?.type === "text" ? shape : null;
+    const rect = selected.find((s): s is RectShape => s.type === "rect" && !s.form);
     const state: BoardState = {
       tool: this.tool,
       keepTool: this.keepTool,
@@ -194,13 +207,14 @@ export class Game {
       canUndo: this.undoSteps.length > 0,
       canRedo: this.redoSteps.length > 0,
       selected: shape?.type ?? null,
+      selectedCount: selected.length,
       style: {
         strokeColor: style.strokeColor,
         fillColor: style.fillColor,
         strokeWidth: style.strokeWidth,
         pattern: style.strokeStyle.type,
         opacity: style.opacity,
-        rounded: shape?.type === "rect" ? !!shape.rounded : this.rounded,
+        rounded: rect ? !!rect.rounded : this.rounded,
       },
       text: {
         font: (text ? text.font : this.textOptions.font) ?? "sans",
@@ -222,14 +236,20 @@ export class Game {
     return this.existingShapes.find((shape) => shape.id === id) ?? null;
   }
 
+  /** The selected shapes, from back to front. */
+  private get selectedShapes(): Shape[] {
+    if (!this.selection.length) return [];
+    const ids = new Set(this.selection);
+    return this.ordered().filter(({ id }) => ids.has(id));
+  }
+
   /** Make a shape look like this, or remove it (null). */
   private setShape(id: string, shape: Shape | null) {
     if (!shape) {
-      this.existingShapes = this.existingShapes.filter((s) => s.id !== id);
-      if (this.selectedShape?.id === id) this.selectedShape = null;
+      this.takeAway(id);
       this.sendChange("erase", id, null);
     } else if (this.shapeNow(id)) {
-      this.replaceShape(shape);
+      this.replaceShapes([shape]);
       this.sendEdit(shape, false);
     } else {
       this.existingShapes.push(shape);
@@ -238,22 +258,19 @@ export class Game {
     this.requestRedraw();
   }
 
-  private replaceShape(shape: Shape) {
-    this.existingShapes = this.existingShapes.map((s) => (s.id === shape.id ? shape : s));
-    if (this.selectedShape?.id === shape.id) this.selectedShape = shape;
+  private takeAway(id: string) {
+    this.existingShapes = this.existingShapes.filter((s) => s.id !== id);
+    this.selection = this.selection.filter((selected) => selected !== id);
+  }
+
+  private replaceShapes(shapes: Shape[]) {
+    const byId = new Map(shapes.map((shape) => [shape.id, shape]));
+    this.existingShapes = this.existingShapes.map((s) => byId.get(s.id) ?? s);
   }
 
   private addShape(shape: Shape) {
     this.setShape(shape.id, shape);
     this.record([{ id: shape.id, from: null, to: shape }]);
-  }
-
-  private removeShape(id: string) {
-    this.finishTyping();
-    const from = this.shapeNow(id);
-    if (!from) return;
-    this.setShape(id, null);
-    this.record([{ id, from, to: null }]);
   }
 
   // Share a change to a shape that is on the board already.
@@ -296,7 +313,7 @@ export class Game {
       if (shape.id === PAGE_ID) this.page = toPage(shape);
       else if (message.type === "edit_shape") {
         if (same(this.shapeNow(shape.id), shape)) return;
-        this.replaceShape(shape);
+        this.replaceShapes([shape]);
       } else {
         if (this.shapeNow(shape.id)) return;
         this.existingShapes.push(shape);
@@ -304,8 +321,7 @@ export class Game {
       this.requestRedraw();
     } else if (message.type === "erase" && typeof message.shapeId === "string") {
       if (this.isOutdated("erase", message.shapeId, null)) return;
-      this.existingShapes = this.existingShapes.filter((s) => s.id !== message.shapeId);
-      if (this.selectedShape?.id === message.shapeId) this.selectedShape = null;
+      this.takeAway(message.shapeId);
       this.requestRedraw();
     }
   };
@@ -321,17 +337,23 @@ export class Game {
     this.announce();
   }
 
-  // Record a small change to one shape, together with the ones just before it.
-  private recordQuick(from: Shape, to: Shape) {
+  // Record a small change to the selected shapes, together with the ones just before it.
+  private recordQuick(changes: Change[]) {
     const latest = this.undoSteps[this.undoSteps.length - 1];
     const last = this.lastQuickStep;
-    if (last && last.step === latest && last.step[0]!.id === to.id && Date.now() - last.at < 700) {
-      last.step[0]!.to = copy(to);
+    const of = [...this.selection].sort().join();
+    if (last && last.step === latest && last.of === of && Date.now() - last.at < 700) {
+      const earlier = new Map(last.step.map((change) => [change.id, change]));
+      for (const change of copy(changes)) {
+        const known = earlier.get(change.id);
+        if (known) known.to = change.to;
+        else last.step.push(change);
+      }
     } else {
-      this.record([{ id: to.id, from, to }]);
+      this.record(changes);
     }
     const step = this.undoSteps[this.undoSteps.length - 1];
-    this.lastQuickStep = step ? { step, at: Date.now() } : null;
+    this.lastQuickStep = step ? { step, of, at: Date.now() } : null;
   }
 
   public undo() {
@@ -366,7 +388,7 @@ export class Game {
     if (tool === this.tool) return;
     this.stopAction();
     this.tool = tool;
-    this.selectedShape = null;
+    this.selection = [];
     this.updateCursor();
     this.clearCanvas();
   }
@@ -376,7 +398,7 @@ export class Game {
     this.announce();
   }
 
-  // Change how the selected shape looks, if there is one, and the next ones.
+  // Change how the selected shapes look, if there are any, and the next ones.
   public setStyle(change: Partial<StyleOptions>) {
     const apply = (style: ShapeStyle) => {
       if (change.strokeColor) style.strokeColor = change.strokeColor;
@@ -390,6 +412,8 @@ export class Game {
     this.changeSelected((to) => {
       to.style ??= copy(DEFAULT_STYLE);
       apply(to.style);
+      // Texts have no lines, but selected with other shapes they get the same color
+      if (to.type === "text" && change.strokeColor) to.color = to.style.textColor = change.strokeColor;
       if (to.type === "rect" && !to.form && change.rounded !== undefined) to.rounded = change.rounded;
     });
     this.clearCanvas();
@@ -411,15 +435,16 @@ export class Game {
     this.clearCanvas();
   }
 
-  private changeSelected(change: (shape: Shape) => void) {
-    const from = this.selectedShape;
-    if (!from) return;
-    const to = copy(from);
-    change(to);
-    if (same(from, to)) return;
-    this.setShape(to.id, to);
+  private changeSelected(change: (shape: Shape, index: number) => void) {
+    const changes = this.selectedShapes.map((from, index) => {
+      const to = copy(from);
+      change(to, index);
+      return { id: from.id, from, to };
+    }).filter(({ from, to }) => !same(from, to));
+    if (!changes.length) return;
+    changes.forEach(({ id, to }) => this.setShape(id, to));
     // While typing it is part of the step that typing becomes
-    if (this.typing?.id !== to.id) this.recordQuick(from, to);
+    if (!this.typing) this.recordQuick(changes);
   }
 
   /** The board's background, for everyone. */
@@ -438,42 +463,59 @@ export class Game {
     this.announce();
   }
 
-  // ---- What can be done with the selected shape
+  // ---- What can be done with the selected shapes
 
-  public deleteSelected() {
-    if (this.selectedShape) this.removeShape(this.selectedShape.id);
-    this.clearCanvas();
-  }
-
-  public duplicateSelected() {
-    if (this.selectedShape) this.addCopy(moved(this.selectedShape, 20, 20));
-  }
-
-  private addCopy(shape: Shape) {
-    this.finishTyping();
-    const added = { ...copy(shape), id: newId() };
-    this.addShape(added);
+  public selectAll() {
+    this.stopAction();
     this.tool = "select";
-    this.selectedShape = added;
+    this.selection = this.existingShapes.filter(boundsOf).map(({ id }) => id);
     this.updateCursor();
     this.clearCanvas();
   }
 
-  /** Put the selected shape in front of all others, or behind them. */
+  public deleteSelected() {
+    this.finishTyping();
+    const changes = this.selectedShapes.map((from) => ({ id: from.id, from, to: null }));
+    changes.forEach(({ id }) => this.setShape(id, null));
+    this.record(changes);
+    this.clearCanvas();
+  }
+
+  public duplicateSelected() {
+    this.finishTyping();
+    this.addCopies(this.selectedShapes, 20, 20);
+  }
+
+  private addCopies(shapes: Shape[], dx: number, dy: number) {
+    if (!shapes.length) return;
+    this.finishTyping();
+    const added = shapes.map((shape) => ({ ...moved(shape, dx, dy), id: newId() }));
+    added.forEach((shape) => this.setShape(shape.id, shape));
+    this.record(added.map((to) => ({ id: to.id, from: null, to })));
+    this.tool = "select";
+    this.selection = added.map(({ id }) => id);
+    this.updateCursor();
+    this.clearCanvas();
+  }
+
+  /** Put the selected shapes in front of all others, or behind them, in their own order. */
   public reorderSelected(where: "front" | "back") {
-    const zs = this.existingShapes.filter((s) => s.id !== this.selectedShape?.id).map((s) => s.z ?? 0);
-    if (!zs.length) return;
-    this.changeSelected((to) => {
-      to.z = where === "front" ? Math.max(...zs) + 1 : Math.min(...zs) - 1;
+    const selected = this.selectedShapes;
+    const others = this.existingShapes.filter((s) => !selected.includes(s));
+    if (!others.length) return;
+    const first = where === "front"
+      ? others.reduce((most, { z = 0 }) => Math.max(most, z), -Infinity) + 1
+      : others.reduce((least, { z = 0 }) => Math.min(least, z), Infinity) - selected.length;
+    this.changeSelected((to, index) => {
+      to.z = first + index;
     });
   }
 
   private paste() {
-    const shape = this.clipboard;
-    const area = shape && boundsOf(shape);
+    const area = boundsOfAll(this.clipboard);
     if (!area) return;
     const middle = this.screenToWorld(this.width / 2, this.height / 2);
-    this.addCopy(moved(shape, middle.x - (area.left + area.right) / 2, middle.y - (area.top + area.bottom) / 2));
+    this.addCopies(this.clipboard, middle.x - (area.left + area.right) / 2, middle.y - (area.top + area.bottom) / 2);
   }
 
   // ---- The whole board
@@ -488,7 +530,7 @@ export class Game {
     const changes = this.existingShapes.map((from) => ({ id: from.id, from, to: null }));
     changes.forEach(({ id }) => this.sendChange("erase", id, null));
     this.existingShapes = [];
-    this.selectedShape = null;
+    this.selection = [];
     this.record(changes);
     this.clearCanvas();
   }
@@ -512,7 +554,7 @@ export class Game {
     removed.forEach(({ id }) => this.sendChange("erase", id, null));
     shapes.forEach((shape) => this.sendChange("draw", shape.id, shape));
     this.existingShapes = [...(replace ? [] : this.existingShapes), ...shapes];
-    this.selectedShape = null;
+    this.selection = [];
     this.record([
       ...removed.map((from) => ({ id: from.id, from, to: null })),
       ...shapes.map((to) => ({ id: to.id, from: null, to })),
@@ -700,13 +742,14 @@ export class Game {
     ctx.stroke();
   }
 
-  // A dotted, see-through outline around the selected shape. Its corners and sides resize it.
+  // A dotted, see-through outline around what is selected. The corners and sides of a single shape
+  // resize it. Several shapes each have a thin one too, which tells them from others between them.
   private drawSelection() {
-    const shape = this.selectedShape;
-    if (!shape) return;
-    const { ctx } = this;
+    const { ctx, action } = this;
+    const selected = this.selectedShapes;
+    const [shape] = selected;
     ctx.save();
-    if (shape.type === "text" && this.typing?.id === shape.id && this.cursorBlink) {
+    if (shape?.type === "text" && this.typing?.id === shape.id && this.cursorBlink) {
       const { width, height } = textSize(shape);
       const { x, y } = this.worldToScreen(shape.x + width, shape.y);
       ctx.strokeStyle = shape.style?.textColor || shape.color;
@@ -716,18 +759,21 @@ export class Game {
       ctx.lineTo(x + 1, y + height * this.scale);
       ctx.stroke();
     }
-    const area = boundsOf(shape);
-    if (area) {
+    ctx.strokeStyle = "#64748B";
+    ctx.setLineDash([2, 4]);
+    const outline = (area: Box | null, gap: number, lineWidth: number) => {
+      if (!area) return;
       const from = this.worldToScreen(area.left, area.top), to = this.worldToScreen(area.right, area.bottom);
-      const gap = 5;
-      ctx.strokeStyle = "#64748B";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([2, 4]);
+      ctx.lineWidth = lineWidth;
       ctx.strokeRect(
         Math.round(from.x) - gap, Math.round(from.y) - gap,
         Math.round(to.x - from.x) + 2 * gap, Math.round(to.y - from.y) + 2 * gap,
       );
-    }
+    };
+    if (selected.length > 1) selected.forEach((s) => outline(boundsOf(s), 3, 1));
+    // While they are being chosen, the box that is dragged is enough
+    if (action?.kind === "select") outline(between(action.start, action.end), 0, 2);
+    else outline(boundsOfAll(selected), selected.length > 1 ? 9 : 5, 2);
     ctx.restore();
   }
 
@@ -741,9 +787,17 @@ export class Game {
     return null;
   }
 
+  /** Whether a point is in the outline around several selected shapes. */
+  private isInGroup({ x, y }: Point): boolean {
+    if (this.selection.length < 2) return false;
+    const selected = this.selectedShapes;
+    const area = selected.length > 1 && boundsOfAll(selected);
+    return !!area && x >= area.left && x <= area.right && y >= area.top && y <= area.bottom;
+  }
+
   private handleAt(x: number, y: number): string | null {
-    const shape = this.selectedShape;
-    if (!shape) return null;
+    const [shape, ...others] = this.selectedShapes;
+    if (!shape || others.length) return null;
     const area = boundsOf(shape);
     // On the outline, which is a little outside the shape. On a small one, all of it is needed to move it.
     const gap = area && Math.min(area.right - area.left, area.bottom - area.top) * this.scale < 40 ? 10 : 3;
@@ -771,7 +825,10 @@ export class Game {
         if (handle) {
           cursor = ({ n: "ns", s: "ns", e: "ew", w: "ew", nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw" } as Record<string, string>)[handle] ?? "";
           cursor = cursor ? `${cursor}-resize` : "move";
-        } else if (this.shapeAt(this.screenToWorld(x, y))) cursor = "move";
+        } else {
+          const at = this.screenToWorld(x, y);
+          if (this.isInGroup(at) || this.shapeAt(at)) cursor = "move";
+        }
       }
     }
     this.canvas.style.cursor = cursor;
@@ -784,14 +841,15 @@ export class Game {
     return { x: clientX - rect.left, y: clientY - rect.top };
   }
 
-  private begin({ x, y }: Point, touch: boolean, pan = false) {
+  private begin({ x, y }: Point, touch: boolean, pan = false, shift = false) {
     this.finishTyping();
+    this.selectionBefore = this.selection;
     const start = this.screenToWorld(x, y);
     const { tool } = this;
     if (pan || this.spaceDown || tool === "hand") {
       this.action = { kind: "pan", x, y };
     } else if (tool === "pencil") {
-      this.selectedShape = null;
+      this.selection = [];
       this.action = { kind: "path", points: [start] };
     } else if (tool === "erase") {
       // A finger erases once it moves or is lifted, as a second one may still follow
@@ -800,18 +858,31 @@ export class Game {
     } else if (tool === "colorpicker") {
       this.action = { kind: "pick", start };
     } else if (tool === "select") {
-      const handle = this.handleAt(x, y);
-      const shape = handle ? this.selectedShape : this.shapeAt(start);
-      this.selectedShape = shape;
-      if (shape && handle) this.action = { kind: "resize", from: copy(shape), start, handle };
-      else if (shape) this.action = { kind: "move", from: copy(shape), start };
-      else this.action = { kind: "pan", x, y };
+      const handle = shift ? null : this.handleAt(x, y);
+      if (handle) this.action = { kind: "resize", from: copy(this.selectedShapes[0]!), start, handle };
+      else this.takeHold(start, shift);
     } else if (DRAWING_TOOLS.includes(tool)) {
-      this.selectedShape = null;
+      this.selection = [];
       this.action = { kind: "draw", start, end: start };
     }
     this.updateCursor(x, y);
     this.clearCanvas();
+  }
+
+  // With the Select tool: move the shape here together with the other selected ones, or start a
+  // box around shapes to select them. Shift adds to what is selected, or takes away from it.
+  private takeHold(start: Point, shift: boolean) {
+    const id = this.shapeAt(start)?.id;
+    const before = this.selection;
+    const wasSelected = !!id && before.includes(id);
+    if (!id && (shift || !this.isInGroup(start))) {
+      this.selection = shift ? before : [];
+      this.action = { kind: "select", start, end: start, kept: this.selection };
+      return;
+    }
+    if (id && !wasSelected) this.selection = shift ? [...before, id] : [id];
+    const onClick = !id ? [] : !shift ? [id] : wasSelected ? before.filter((other) => other !== id) : this.selection;
+    this.action = { kind: "move", from: copy(this.selectedShapes), start, started: false, sentAt: 0, onClick };
   }
 
   private move({ x, y }: Point, shift = false) {
@@ -838,13 +909,36 @@ export class Game {
         action.started = true;
         this.eraseAt(at);
         break;
-      case "move":
-      case "resize": {
+      case "select": {
+        action.end = at;
+        const { left, top, right, bottom } = between(action.start, at);
+        const inside = this.existingShapes.filter((shape) => {
+          const area = boundsOf(shape);
+          return area && area.left >= left && area.top >= top && area.right <= right && area.bottom <= bottom;
+        });
+        this.selection = [...new Set([...action.kept, ...inside.map(({ id }) => id)])];
+        break;
+      }
+      case "move": {
         const dx = at.x - action.start.x, dy = at.y - action.start.y;
-        const shape = action.kind === "move" ? moved(action.from, dx, dy) : resized(action.from, action.handle, dx, dy);
-        // Someone else may have erased it meanwhile
+        // A hand is never quite still during a click
+        if (!action.started && Math.hypot(dx, dy) * this.scale < 4) return;
+        action.started = true;
+        const shapes = action.from.map((shape) => moved(shape, dx, dy));
+        this.replaceShapes(shapes);
+        // Others see many shapes move in larger steps, or it would be too much to send
+        if (shapes.length === 1 || Date.now() - action.sentAt >= shapes.length * 5) {
+          action.sentAt = Date.now();
+          // Someone else may have erased some meanwhile
+          const there = new Set(this.existingShapes.map(({ id }) => id));
+          shapes.filter(({ id }) => there.has(id)).forEach((shape) => this.sendEdit(shape, true));
+        }
+        break;
+      }
+      case "resize": {
+        const shape = resized(action.from, action.handle, at.x - action.start.x, at.y - action.start.y);
         if (!this.shapeNow(shape.id)) return;
-        this.replaceShape(shape);
+        this.replaceShapes([shape]);
         this.sendEdit(shape, true);
         break;
       }
@@ -864,14 +958,15 @@ export class Game {
         const { start, end } = action;
         // A tap or click, which takes hold of what is there
         if (Math.hypot(end.x - start.x, end.y - start.y) * this.scale < 5) {
-          this.selectedShape = this.shapeAt(start);
+          const shape = this.shapeAt(start);
+          this.selection = shape ? [shape.id] : [];
           break;
         }
         const shape = this.drawnShape(start, end);
         this.addShape(shape);
         if (!this.keepTool) {
           this.tool = "select";
-          this.selectedShape = shape;
+          this.selection = [shape.id];
         }
         break;
       }
@@ -884,10 +979,16 @@ export class Game {
         break;
       case "move":
       case "resize": {
-        const shape = this.shapeNow(action.from.id);
-        if (!shape || same(shape, action.from)) break;
-        this.sendEdit(shape, false);
-        this.record([{ id: shape.id, from: action.from, to: shape }]);
+        if (action.kind === "move" && !action.started) {
+          this.selection = action.onClick;
+          break;
+        }
+        const changes = [action.from].flat().flatMap((from) => {
+          const to = this.shapeNow(from.id);
+          return to && !same(from, to) ? [{ id: from.id, from, to }] : [];
+        });
+        changes.forEach(({ to }) => this.sendEdit(to, false));
+        this.record(changes);
       }
     }
     this.updateCursor();
@@ -898,9 +999,12 @@ export class Game {
   private cancel() {
     const { action } = this;
     this.action = null;
+    if (action?.kind === "move" || action?.kind === "resize" || action?.kind === "select") this.selection = this.selectionBefore;
     if (action?.kind === "move" || action?.kind === "resize") {
-      const { from } = action;
-      if (this.shapeNow(from.id) && !same(from, this.shapeNow(from.id))) this.setShape(from.id, from);
+      for (const from of [action.from].flat()) {
+        const now = this.shapeNow(from.id);
+        if (now && !same(from, now)) this.setShape(from.id, from);
+      }
     } else if (action?.kind === "erase") {
       action.erased.forEach(({ id, from }) => this.setShape(id, from));
     }
@@ -966,7 +1070,7 @@ export class Game {
     if (e.button > 2) return;
     // The middle button would start scrolling
     if (e.button === 1) e.preventDefault();
-    this.begin(this.placeOf(e), false, e.button !== 0);
+    this.begin(this.placeOf(e), false, e.button !== 0, e.shiftKey);
   };
 
   private onMouseMove = (e: MouseEvent) => {
@@ -987,7 +1091,7 @@ export class Game {
   };
 
   private onDoubleClick = (e: MouseEvent) => {
-    if (this.tool !== "select") return;
+    if (this.tool !== "select" || e.shiftKey) return;
     const { x, y } = this.placeOf(e);
     const at = this.screenToWorld(x, y);
     if (this.shapeAt(at)?.type === "text") this.startText(at);
@@ -1094,7 +1198,7 @@ export class Game {
     };
     this.typing = { id: text.id, from: existing?.type === "text" ? copy(existing) : null };
     if (!this.typing.from) this.setShape(text.id, text);
-    this.selectedShape = this.shapeNow(text.id);
+    this.selection = [text.id];
     this.canvas.dispatchEvent(new CustomEvent("textEdit", { detail: { shapeId: text.id, text: text.text, ...this.worldToScreen(text.x, text.y) } }));
     this.startCursorBlink();
   }
@@ -1104,7 +1208,7 @@ export class Game {
     const shape = this.typing && this.shapeNow(this.typing.id);
     if (shape?.type !== "text") return;
     const typed = { ...shape, text: value };
-    this.replaceShape(typed);
+    this.replaceShapes([typed]);
     this.sendEdit(typed, false);
     this.clearCanvas();
   }
@@ -1167,16 +1271,17 @@ export class Game {
         "=": () => this.zoomBy(1.2),
         "+": () => this.zoomBy(1.2),
         "-": () => this.zoomBy(1 / 1.2),
+        a: () => this.selectAll(),
         d: () => this.duplicateSelected(),
         v: () => this.paste(),
-        c: () => { this.clipboard = this.selectedShape && copy(this.selectedShape); },
+        c: () => { this.clipboard = copy(this.selectedShapes); },
         x: () => {
-          this.clipboard = this.selectedShape && copy(this.selectedShape);
+          this.clipboard = copy(this.selectedShapes);
           this.deleteSelected();
         },
       };
       // Without a selection, Ctrl+C still copies text selected on the page
-      if (!shortcuts[key] || ((key === "c" || key === "x") && !this.selectedShape)) return;
+      if (!shortcuts[key] || ((key === "c" || key === "x") && !this.selection.length)) return;
       e.preventDefault();
       shortcuts[key]();
       return;
@@ -1198,7 +1303,7 @@ export class Game {
     const step = e.shiftKey ? 1 : 10;
     const arrow = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, [number, number]>)[e.key];
     if (arrow) {
-      if (!this.selectedShape || this.action) return;
+      if (!this.selection.length || this.action) return;
       e.preventDefault();
       this.changeSelected((to) => Object.assign(to, moved(to, ...arrow)));
     } else if (e.key === "Delete" || e.key === "Backspace") {
@@ -1208,7 +1313,7 @@ export class Game {
     else if (e.key === "Escape") {
       this.cancel();
       this.setTool("select");
-      this.selectedShape = null;
+      this.selection = [];
       this.clearCanvas();
     } else if (!e.shiftKey && !e.repeat && TOOL_KEYS[key]) this.setTool(TOOL_KEYS[key]);
   };

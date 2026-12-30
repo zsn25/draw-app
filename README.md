@@ -9,7 +9,7 @@ A real-time collaborative whiteboard. Everyone in a room draws on the same board
 - **Real-time collaboration**: shapes, edits and erases are broadcast to everyone in the room over WebSockets, with a live participant count.
 - **Live cursors**: see where everyone else is pointing, with the name on their account. Positions are passed on, never saved.
 - **Saved automatically**: every change is stored in PostgreSQL *before* it is broadcast, so a refresh or a late joiner always sees the full board.
-- **Drawing tools**: rectangles, diamonds, circles, arrows, lines, freehand pencil and text. Choose colors, line styles, corners and opacity. Move, resize, duplicate, reorder, erase, undo and redo.
+- **Drawing tools**: rectangles, diamonds, circles, arrows, lines, freehand pencil and text. Choose colors, line styles, corners and opacity. Move, resize, duplicate, reorder and erase them, several at once if you like. Undo and redo.
 - **Files and pictures**: save a board to a file and open it on another, open Excalidraw files, and export a drawing as PNG or SVG.
 - **Light and dark theme**, and a page color and pattern for each board.
 - **Infinite canvas**: pan and zoom. Shapes are stored in world coordinates, so they keep their place at any screen size.

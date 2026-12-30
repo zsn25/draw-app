@@ -358,7 +358,10 @@ export function Canvas({ roomId, socket }: { roomId: string; socket: WebSocket }
                                     <IconButton icon={<Redo2 size={17} />} label="Redo" disabled={!board.canRedo} onClick={() => game?.redo()} />
                                 </div>
                                 {selected && !typing && (
-                                    <div role="group" aria-label="Selected shape" className={`pointer-events-auto flex p-1 ${floating}`}>
+                                    <div role="group" aria-label="Selected shapes" className={`pointer-events-auto flex items-center p-1 ${floating}`}>
+                                        {board.selectedCount > 1 && (
+                                            <span title="Shapes selected" className="min-w-8 px-1.5 text-center text-sm font-medium tabular-nums text-ink">{board.selectedCount}</span>
+                                        )}
                                         <IconButton icon={<Copy size={17} />} label="Duplicate" onClick={() => game?.duplicateSelected()} />
                                         <IconButton icon={<BringToFront size={17} />} label="Bring to front" onClick={() => game?.reorderSelected("front")} />
                                         <IconButton icon={<SendToBack size={17} />} label="Send to back" onClick={() => game?.reorderSelected("back")} />
