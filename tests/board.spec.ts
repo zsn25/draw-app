@@ -1278,3 +1278,126 @@ test("the rooms page lists the boards opened lately, until signing out", async (
     await page.waitForURL("**/signin");
     expect(await page.evaluate(() => localStorage.getItem("drawsync-recent-boards"))).toBeNull();
 });
+test("several shapes can be selected and moved, colored, copied, reordered and removed together", async ({ page, browser }) => {
+    const { roomId } = await openNewBoard(page);
+    const otherContext = await browser.newContext();
+    const other = await otherContext.newPage();
+    await openNewBoard(other, roomId);
+    const shapes = () => savedShapes(roomId) as Promise<any[]>;
+    const places = async () => (await shapes()).map(({ x, y }) => [x, y]);
+    const count = page.getByTitle("Shapes selected");
+    for (const x of [300, 450, 700]) {
+        await pickTool(page, "Rectangle");
+        await dragOnBoard(page, { x, y: 200 }, { x: x + 80, y: 280 });
+    }
+    await page.keyboard.press("t");
+    await page.locator("canvas").click({ position: { x: 310, y: 320 } });
+    await page.keyboard.type("note");
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await shapes()).map(({ text }) => text)).toEqual([undefined, undefined, undefined, "note"]);
+    const start = await places();
+    const plus = (dx: number, dy: number, which: number[]) => start.map(([x, y], i) => (which.includes(i) ? [x + dx, y + dy] : [x, y]));
+
+    // A box takes what is entirely in it, here not the third rectangle.
+    await page.keyboard.press("v");
+    await dragOnBoard(page, { x: 260, y: 160 }, { x: 740, y: 380 });
+    await expect(count).toHaveText("3");
+    // Dragging one of them moves them all, for everyone, and is one step.
+    await dragOnBoard(page, { x: 340, y: 240 }, { x: 340, y: 360 });
+    await expect.poll(places).toEqual(plus(0, 120, [0, 1, 3]));
+    await expectFilled([page, other], [{ x: 490, y: 240 }, { x: 490, y: 360 }, { x: 740, y: 240 }], [false, true, true]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(places).toEqual(start);
+    await expect(count).toHaveText("3");
+    // Between the shapes they can be taken hold of too.
+    await dragOnBoard(page, { x: 415, y: 300 }, { x: 425, y: 310 });
+    await expect.poll(places).toEqual(plus(10, 10, [0, 1, 3]));
+    await page.keyboard.press("Control+z");
+    await expect.poll(places).toEqual(start);
+
+    // Colors, also of the text, and as one step
+    await page.getByRole("button", { name: "Red stroke" }).click();
+    const colors = async () => (await shapes()).map((s) => (s.type === "text" ? s.color : s.style.strokeColor));
+    const before = "#1976D2";
+    await expect.poll(colors).toEqual(["#E03131", "#E03131", before, "#E03131"]);
+    await page.waitForTimeout(800);
+
+    // Shift adds one more and takes one away. A copy is made of what is selected.
+    await page.locator("canvas").click({ position: { x: 740, y: 240 }, modifiers: ["Shift"] });
+    await expect(count).toHaveText("4");
+    await page.locator("canvas").click({ position: { x: 340, y: 240 }, modifiers: ["Shift"] });
+    await expect(count).toHaveText("3");
+    await page.keyboard.press("Control+d");
+    await expect.poll(async () => (await places()).slice(4)).toEqual([1, 2, 3].map((i) => [start[i]![0] + 20, start[i]![1] + 20]));
+    await page.getByRole("button", { name: "Send to back" }).click();
+    await expect.poll(async () => (await shapes()).map(({ z }) => z)).toEqual([undefined, undefined, undefined, undefined, -3, -2, -1]);
+    await page.keyboard.press("Delete");
+    await expect.poll(async () => (await shapes()).length).toBe(4);
+
+    // Everything, then with a click only one, and with a click beside it nothing
+    await page.keyboard.press("Control+a");
+    await expect(count).toHaveText("4");
+    await page.locator("canvas").click({ position: { x: 740, y: 240 } });
+    await expect(count).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Duplicate" })).toBeVisible();
+    await page.locator("canvas").click({ position: { x: 640, y: 480 } });
+    await expect(page.getByRole("button", { name: "Duplicate" })).toHaveCount(0);
+
+    // Cut and paste keep them together. Undo brings back one step at a time.
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+x");
+    await expect.poll(shapes).toEqual([]);
+    await page.keyboard.press("Control+v");
+    await expect.poll(async () => (await shapes()).length).toBe(4);
+    const pasted = await places();
+    pasted.forEach(([x, y], i) => {
+        expect(x - pasted[0]![0]).toBeCloseTo(start[i]![0] - start[0]![0]);
+        expect(y - pasted[0]![1]).toBeCloseTo(start[i]![1] - start[0]![1]);
+    });
+    await page.keyboard.press("Control+z");
+    await expect.poll(shapes).toEqual([]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => (await places()).sort()).toEqual([...start].sort());
+    await otherContext.close();
+});
+
+test("on a phone, a finger selects several shapes, and two still zoom", async ({ browser }) => {
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
+    const page = await context.newPage();
+    const roomId = await roomWithShapes({ x: -140, y: -160 }, { x: 80, y: -120 });
+    await openNewBoard(page, roomId);
+    const box = (await page.locator("canvas").boundingBox())!;
+    const cdp = await context.newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...points: [number, number][]) =>
+        cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    // The middle of the board is at (0, 0) in its own coordinates
+    const at = (x: number, y: number): [number, number] => [box.x + box.width / 2 + x, box.y + box.height / 2 + y];
+    const drag = async (from: [number, number], to: [number, number]) => {
+        await touch("touchStart", from);
+        for (let i = 1; i <= 5; i++) await touch("touchMove", [from[0] + ((to[0] - from[0]) * i) / 5, from[1] + ((to[1] - from[1]) * i) / 5]);
+        await touch("touchEnd");
+    };
+    const count = page.getByTitle("Shapes selected");
+    await expect.poll(() => inkIn(page, { x1: 0, y1: 150, x2: 390, y2: 400 })).toBeGreaterThan(50);
+    const [rect, circle] = (await savedShapes(roomId)) as any[];
+
+    await page.getByRole("button", { name: "Select", exact: true }).tap();
+    await drag(at(-170, -190), at(150, -50));
+    await expect(count).toHaveText("2");
+    // Two fingers move the board and leave the shapes and the selection alone.
+    await touch("touchStart", at(-90, -130));
+    await touch("touchStart", at(-90, -130), at(80, -120));
+    await touch("touchMove", at(-90, -110), at(80, -100));
+    await touch("touchEnd", at(-90, -110));
+    await touch("touchEnd");
+    await expect(count).toHaveText("2");
+    expect(await savedShapes(roomId)).toEqual([rect, circle]);
+
+    await drag(at(-90, -110), at(-90, -10));
+    await expect.poll(async () => ((await savedShapes(roomId)) as any[]).map((s) => [s.y ?? s.centerY])).toEqual([[-60], [-20]]);
+    await page.getByRole("button", { name: "Delete", exact: true }).tap();
+    await expect.poll(() => savedShapes(roomId)).toEqual([]);
+    await page.getByRole("button", { name: "Undo", exact: true }).tap();
+    await expect.poll(async () => (await savedShapes(roomId)).length).toBe(2);
+    await context.close();
+});

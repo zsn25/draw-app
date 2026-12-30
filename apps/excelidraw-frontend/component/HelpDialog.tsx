@@ -6,7 +6,7 @@ const GROUPS: [string, [string, string][]][] = [
         ["Text", "T"], ["Eraser", "E"], ["Color Picker", "I"],
     ]],
     ["Shapes", [
-        ["Undo", "Ctrl Z"], ["Redo", "Ctrl Y"], ["Copy", "Ctrl C"], ["Cut", "Ctrl X"], ["Paste", "Ctrl V"], ["Duplicate", "Ctrl D"],
+        ["Select all", "Ctrl A"], ["Add to selection", "Shift + click"], ["Undo", "Ctrl Z"], ["Redo", "Ctrl Y"], ["Copy", "Ctrl C"], ["Cut", "Ctrl X"], ["Paste", "Ctrl V"], ["Duplicate", "Ctrl D"],
         ["Delete", "Delete"], ["To front / to back", "] / ["], ["Move a little", "Arrow keys"], ["Square, circle or straight line", "Shift + draw"],
     ]],
     ["Board", [
@@ -20,6 +20,7 @@ export function HelpDialog({ onClose }: { onClose: () => void }) {
         <Dialog title="Help and shortcuts" onClose={onClose} wide>
             <ul className="mb-6 space-y-1.5 text-sm leading-relaxed text-muted">
                 <li>Tap a shape with Select to move it, resize it by its corners, or change its colors.</li>
+                <li>Drag a box around several shapes with Select to move, copy, color or delete them together.</li>
                 <li>Pinch with two fingers, or scroll, to zoom. This works with every tool.</li>
                 <li>Double-click a text with Select, or tap it with Text, to go on typing.</li>
                 <li>The Color Picker takes over the colors of the shape you tap.</li>

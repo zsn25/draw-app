@@ -67,7 +67,7 @@ function Choice({ label, chosen, onClick, children }: { label: string; chosen: b
     );
 }
 
-/** How the selected shape looks, and the next ones. */
+/** How the selected shapes look, and the next ones. */
 export function StylePanel({ board, onChange, onKeepTool }: {
     board: BoardState;
     onChange: (change: Partial<StyleOptions>) => void;
