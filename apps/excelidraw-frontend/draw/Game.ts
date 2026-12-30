@@ -1,5 +1,6 @@
 import { Tool } from "@/component/canvas";
 import { getExistingShapes } from "./http";
+import { DEFAULT_TEXT_OPTIONS, TEXT_FONTS, type TextFont, type TextOptions } from "./textOptions";
 
 // Styling types
 type GradientType = "linear" | "radial" | "none";
@@ -71,9 +72,14 @@ type Shape =
       y: number;
       text: string;
       fontSize: number;
+      // Texts from before these could be chosen don't have them
+      font?: TextFont;
+      bold?: boolean;
       color: string;
       style?: ShapeStyle;
     };
+
+type TextShape = Extract<Shape, { type: "text" }>;
 
 // One shape before and after something this person did. Null: it wasn't there.
 type Change = { id: string; from: Shape | null; to: Shape | null };
@@ -121,15 +127,13 @@ export class Game {
   private lastDrawTime: number = 0;
   private drawThrottle: number = 16; // ~60fps
   
-  // Text rendering improvements
-  private textFonts: { [key: string]: string } = {
-    'default': '16px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-    'heading': '20px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-    'large': '24px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-    'small': '14px Inter, -apple-system, BlinkMacSystemFont, sans-serif',
-    'mono': '14px "Roboto Mono", "SF Mono", Monaco, monospace'
-  };
-  
+  // What the next text looks like. Its color is in currentStyle.
+  private textOptions: Omit<TextOptions, "color"> = DEFAULT_TEXT_OPTIONS;
+  // The options last shown next to the toolbar
+  private shownTextOptions = "";
+  // The latest change of a text's looks, so that quick ones in a row become one step
+  private lastTextStep: { step: Change[]; at: number } | null = null;
+
   // Smooth drawing optimizations
   private drawingBuffer: { x: number; y: number }[] = [];
   private smoothingFactor: number = 0.3;
@@ -250,7 +254,7 @@ export class Game {
   }
   private getResizeHandles(shape: Shape): { x: number; y: number; width: number; height: number; handle: string }[] {
     const handles: { x: number; y: number; width: number; height: number; handle: string }[] = [];
-    const handleSize = 16; // Larger handle size for easier clicking
+    const handleSize = 20; // They are not drawn, so be generous
     
     if (shape.type === "rect") {
       const screenPos = this.worldToScreen(shape.x, shape.y);
@@ -273,30 +277,25 @@ export class Game {
       const screenPos = this.worldToScreen(shape.centerX, shape.centerY);
       const screenRadius = shape.radius * this.scale;
       
-      // Circle resize handles (8 points around the circle)
+      // The corners and the middles of the sides of the outline around it
       for (let i = 0; i < 8; i++) {
         const angle = (i * Math.PI) / 4;
-        const x = screenPos.x + Math.cos(angle) * screenRadius - handleSize/2;
-        const y = screenPos.y + Math.sin(angle) * screenRadius - handleSize/2;
+        const x = screenPos.x + Math.sign(Math.round(Math.cos(angle) * 10)) * screenRadius - handleSize/2;
+        const y = screenPos.y + Math.sign(Math.round(Math.sin(angle) * 10)) * screenRadius - handleSize/2;
         handles.push({ x, y, width: handleSize, height: handleSize, handle: `circle-${i}` });
       }
       
     } else if (shape.type === "text") {
       const screenPos = this.worldToScreen(shape.x, shape.y);
       
-      // Create a temporary canvas to measure text
-      const tempCanvas = document.createElement('canvas');
-      const tempCtx = tempCanvas.getContext('2d')!;
-      tempCtx.font = `${shape.fontSize * this.scale}px Arial`;
-      const metrics = tempCtx.measureText(shape.text);
-      const textWidth = metrics.width;
-      const textHeight = shape.fontSize * this.scale;
-      
-      // Corner handles for text
-      handles.push({ x: screenPos.x - handleSize/2, y: screenPos.y - textHeight - handleSize/2, width: handleSize, height: handleSize, handle: "nw" });
-      handles.push({ x: screenPos.x + textWidth - handleSize/2, y: screenPos.y - textHeight - handleSize/2, width: handleSize, height: handleSize, handle: "ne" });
-      handles.push({ x: screenPos.x - handleSize/2, y: screenPos.y - handleSize/2, width: handleSize, height: handleSize, handle: "sw" });
-      handles.push({ x: screenPos.x + textWidth - handleSize/2, y: screenPos.y - handleSize/2, width: handleSize, height: handleSize, handle: "se" });
+      const box = this.textBox(shape);
+      // Just outside the corners, or they would cover all of a short text and leave nothing to move it by
+      const gap = 8;
+      for (const handle of ["nw", "ne", "sw", "se"]) {
+        const x = handle.includes("w") ? screenPos.x - gap : screenPos.x + box.width * this.scale + gap;
+        const y = handle.includes("n") ? screenPos.y - gap : screenPos.y + box.height * this.scale + gap;
+        handles.push({ x: x - handleSize/2, y: y - handleSize/2, width: handleSize, height: handleSize, handle });
+      }
     }
     
     return handles;
@@ -401,13 +400,13 @@ export class Game {
       
     } else if (shape.type === "text") {
       const originalText = this.originalShape as any;
-      const totalDeltaX = newX - this.resizeStartX;
-      const totalDeltaY = newY - this.resizeStartY;
+      // Away from the text makes it larger, whichever corner it is
+      const totalDeltaX = (newX - this.resizeStartX) * (handle.includes("w") ? -1 : 1);
+      const totalDeltaY = (newY - this.resizeStartY) * (handle.includes("n") ? -1 : 1);
       
       // Resize text by changing font size
       const scaleFactor = 1 + (totalDeltaX + totalDeltaY) / 200; // Adjust sensitivity
-      const newFontSize = Math.max(8, Math.min(72, originalText.fontSize * scaleFactor));
-      shape.fontSize = newFontSize;
+      shape.fontSize = Math.round(Math.max(8, Math.min(72, originalText.fontSize * scaleFactor)));
     }
   }
 
@@ -739,11 +738,79 @@ export class Game {
   setTextColor(color: string) {
     // Update text color for new text shapes
     this.currentStyle.textColor = color;
+    this.announceTextOptions();
   }
 
   setDesignColor(color: string) {
     // Update design color for UI elements
     this.currentStyle.designColor = color;
+  }
+
+  // Change how the selected text looks, if there is one, and the next ones.
+  public setTextOptions(change: Partial<TextOptions>) {
+    const { color, ...rest } = change;
+    this.textOptions = { ...this.textOptions, ...rest };
+    if (color) this.currentStyle.textColor = color;
+
+    const from = this.selectedShape;
+    if (from?.type === "text") {
+      const to: TextShape = copy(from);
+      if (change.font) to.font = change.font;
+      if (change.size) to.fontSize = change.size;
+      if (change.bold !== undefined) to.bold = change.bold;
+      if (color) {
+        to.color = color;
+        if (to.style) to.style.textColor = color;
+      }
+      this.setShape(to.id, to);
+      // While typing it is part of the step that typing becomes
+      if (this.typingId !== to.id) this.recordTextStep(from, to);
+    }
+    this.clearCanvas();
+  }
+
+  private recordTextStep(from: Shape, to: Shape) {
+    const latest = this.undoSteps[this.undoSteps.length - 1];
+    const last = this.lastTextStep;
+    if (last && last.step === latest && last.step[0]!.id === to.id && Date.now() - last.at < 700) {
+      last.step[0]!.to = copy(to);
+    } else {
+      this.record([{ id: to.id, from, to }]);
+    }
+    const step = this.undoSteps[this.undoSteps.length - 1];
+    this.lastTextStep = step ? { step, at: Date.now() } : null;
+  }
+
+  // Tell the page what the options next to the toolbar should show.
+  private announceTextOptions() {
+    const text = this.selectedShape?.type === "text" ? this.selectedShape : null;
+    const detail = {
+      selected: !!text,
+      options: {
+        font: (text ? text.font : this.textOptions.font) ?? "sans",
+        size: text ? text.fontSize : this.textOptions.size,
+        bold: !!(text ?? this.textOptions).bold,
+        color: (text ? text.style?.textColor || text.color : this.currentStyle.textColor) || DEFAULT_TEXT_OPTIONS.color
+      }
+    };
+    const json = JSON.stringify(detail);
+    if (json === this.shownTextOptions) return;
+    this.shownTextOptions = json;
+    this.canvas.dispatchEvent(new CustomEvent('textOptions', { detail }));
+  }
+
+  private textFont(shape: TextShape, size: number) {
+    return `${shape.bold ? "bold " : ""}${size}px ${(TEXT_FONTS[shape.font ?? "sans"] ?? TEXT_FONTS.sans).family}`;
+  }
+
+  // The room a text takes up on the board. Its place is its top left corner.
+  private textBox(shape: TextShape) {
+    const size = shape.fontSize || 16;
+    this.ctx.save();
+    this.ctx.font = this.textFont(shape, size);
+    const width = this.ctx.measureText(shape.text).width;
+    this.ctx.restore();
+    return { width, height: size * 1.3 };
   }
 
   getCurrentStyle(): ShapeStyle {
@@ -1195,7 +1262,9 @@ export class Game {
       x: worldPos.x,
       y: worldPos.y,
       text: "",
-      fontSize: 16,
+      fontSize: this.textOptions.size,
+      font: this.textOptions.font,
+      bold: this.textOptions.bold,
       color: this.currentStyle.textColor || "#1565C0",
       style: { ...this.currentStyle }
     };
@@ -1246,6 +1315,7 @@ export class Game {
         console.log('Starting pencil drawing');
         this.isDrawingPath = true;
         this.currentPathPoints = [{ x: worldPos.x, y: worldPos.y }];
+        this.selectedShape = null;
         this.clearCanvas();
         return;
       }
@@ -1308,6 +1378,7 @@ export class Game {
       } else if (this.selectedTool === "rect" || this.selectedTool === "circle" || this.selectedTool === "line") {
         // For drawing tools, don't start panning - allow drawing
         console.log('Starting drawing with tool:', this.selectedTool);
+        this.selectedShape = null;
         this.isDrawingShape = true;
         // Don't set isPanning = true for drawing tools
       } else {
@@ -1574,19 +1645,8 @@ export class Game {
           if (dist <= 6 / this.scale) return shape;
         }
       } else if (shape.type === "text") {
-        // Check if click is within text bounds
-        // Create a temporary canvas context to measure text
-        const tempCanvas = document.createElement('canvas');
-        const tempCtx = tempCanvas.getContext('2d')!;
-        tempCtx.font = `${shape.fontSize}px Arial`;
-        const metrics = tempCtx.measureText(shape.text);
-        const textWidth = metrics.width;
-        const textHeight = shape.fontSize;
-        
-        if (x >= shape.x && 
-            x <= shape.x + textWidth && 
-            y >= shape.y - textHeight && 
-            y <= shape.y) {
+        const box = this.textBox(shape);
+        if (x >= shape.x && x <= shape.x + box.width && y >= shape.y && y <= shape.y + box.height) {
           return shape;
         }
       }
@@ -1606,12 +1666,10 @@ export class Game {
   }
 
   // Improved text rendering with better fonts
-  private renderText(text: string, x: number, y: number, fontSize: number, color: string, fontFamily: string = 'default') {
+  private renderText(text: string, x: number, y: number, font: string, color: string) {
     this.ctx.save();
     
-    // Set font with better rendering
-    const font = this.textFonts[fontFamily] || this.textFonts['default'];
-    this.ctx.font = font.replace('16px', `${fontSize}px`);
+    this.ctx.font = font;
     this.ctx.fillStyle = color;
     this.ctx.textBaseline = 'top';
     this.ctx.textAlign = 'left';
@@ -1683,15 +1741,9 @@ export class Game {
     this.ctx.globalAlpha = style.opacity;
     
     // Apply stroke style
-    if (this.selectedShape === shape) {
-      this.ctx.strokeStyle = "#FCD34D"; // Yellow for selected
-      this.ctx.lineWidth = 3;
-      this.ctx.setLineDash([5, 5]);
-    } else {
-      this.ctx.strokeStyle = style.strokeColor;
-      this.ctx.lineWidth = style.strokeWidth;
-      this.applyStrokeStyle(this.ctx, style.strokeStyle);
-    }
+    this.ctx.strokeStyle = style.strokeColor;
+    this.ctx.lineWidth = style.strokeWidth;
+    this.applyStrokeStyle(this.ctx, style.strokeStyle);
 
     if (shape.type === "rect") {
       const screenPos = this.worldToScreen(shape.x, shape.y);
@@ -1747,47 +1799,45 @@ export class Game {
       }
     } else if (shape.type === "text") {
       const screenPos = this.worldToScreen(shape.x, shape.y);
-      // Keep text size consistent regardless of zoom level
-      const baseFontSize = shape.fontSize || 16;
-      const adjustedFontSize = Math.max(12, baseFontSize / this.scale);
-      
       // Use text color from style or fallback to shape color
       const textColor = shape.style?.textColor || shape.color || "#000000";
       
-      // Use improved text rendering
-      this.renderText(shape.text, screenPos.x, screenPos.y, adjustedFontSize, textColor, 'default');
+      this.renderText(shape.text, screenPos.x, screenPos.y, this.textFont(shape, (shape.fontSize || 16) * this.scale), textColor);
       
-      // Draw selection border for text
-      if (this.selectedShape === shape) {
-        const metrics = this.ctx.measureText(shape.text);
-        const textWidth = metrics.width;
-        const textHeight = shape.fontSize * this.scale;
+      // Draw text cursor if typing and blinking
+      if (this.selectedShape === shape && this.typingId === shape.id && this.cursorBlink) {
+        const box = this.textBox(shape);
+        const cursorX = screenPos.x + box.width * this.scale + 1;
         
-        this.ctx.strokeStyle = "#FCD34D";
+        this.ctx.strokeStyle = textColor;
         this.ctx.lineWidth = 2;
-        this.ctx.strokeRect(
-          screenPos.x - 2, 
-          screenPos.y - 2, 
-          textWidth + 4, 
-          textHeight + 4
-        );
-        
-        // Draw text cursor if typing and blinking
-        if (this.selectedTool === "text" && this.cursorBlink) {
-          const cursorX = screenPos.x + metrics.width;
-          const cursorY = screenPos.y;
-          const cursorHeight = textHeight;
-          
-          this.ctx.strokeStyle = textColor;
-          this.ctx.lineWidth = 2;
-          this.ctx.setLineDash([]); // Solid line
-          this.ctx.beginPath();
-          this.ctx.moveTo(cursorX, cursorY);
-          this.ctx.lineTo(cursorX, cursorY + cursorHeight);
-          this.ctx.stroke();
-        }
+        this.ctx.setLineDash([]); // Solid line
+        this.ctx.beginPath();
+        this.ctx.moveTo(cursorX, screenPos.y);
+        this.ctx.lineTo(cursorX, screenPos.y + box.height * this.scale);
+        this.ctx.stroke();
       }
     }
+  }
+
+  // A dotted, see-through outline around the selected shape. Its corners and sides resize it.
+  private drawSelection() {
+    const shape = this.selectedShape;
+    const bounds = shape && this.shapeBounds(shape);
+    if (!bounds) return;
+    const from = this.worldToScreen(bounds.left, bounds.top);
+    const to = this.worldToScreen(bounds.right, bounds.bottom);
+    const gap = 5;
+    this.ctx.save();
+    this.ctx.globalAlpha = 1;
+    this.ctx.strokeStyle = "#64748B";
+    this.ctx.lineWidth = 2;
+    this.ctx.setLineDash([2, 4]);
+    this.ctx.strokeRect(
+      Math.round(from.x) - gap, Math.round(from.y) - gap,
+      Math.round(to.x - from.x) + 2 * gap, Math.round(to.y - from.y) + 2 * gap
+    );
+    this.ctx.restore();
   }
 
   // The area a shape covers, in world coordinates, or null if there is nothing to see.
@@ -1818,13 +1868,9 @@ export class Game {
       });
     } else if (shape.type === "text") {
       if (!shape.text?.trim()) return null;
-      const fontSize = Math.max(12, shape.fontSize || 16);
-      this.ctx.save();
-      this.ctx.font = this.textFonts['default'].replace('16px', `${fontSize}px`);
-      const width = this.ctx.measureText(shape.text).width;
-      this.ctx.restore();
-      xs.push(shape.x, shape.x + width);
-      ys.push(shape.y, shape.y + fontSize * 1.3);
+      const box = this.textBox(shape);
+      xs.push(shape.x, shape.x + box.width);
+      ys.push(shape.y, shape.y + box.height);
     }
     if (!xs.length || ![...xs, ...ys].every(Number.isFinite)) return null;
     // Lines are drawn half outside the shape
@@ -1938,21 +1984,8 @@ export class Game {
       this.drawSmoothPath(this.currentPathPoints, previewStyle);
     }
 
-    // Draw resize handles for selected shape, except on a text being typed, which they would cover
-    if (this.selectedShape && this.selectedShape.id !== this.typingId && (this.selectedShape.type === "rect" || this.selectedShape.type === "circle" || this.selectedShape.type === "text")) {
-      const handles = this.getResizeHandles(this.selectedShape);
-      
-      console.log('Drawing', handles.length, 'resize handles for', this.selectedShape.type);
-      
-      this.ctx.fillStyle = "#4ECDC4"; // Teal handles for better visibility (less pinkish)
-      this.ctx.strokeStyle = "#FFFFFF"; // White border
-      this.ctx.lineWidth = 2;
-      
-      handles.forEach(handle => {
-        this.ctx.fillRect(handle.x, handle.y, handle.width, handle.height);
-        this.ctx.strokeRect(handle.x, handle.y, handle.width, handle.height);
-      });
-    }
+    this.drawSelection();
+    this.announceTextOptions();
 
     // Draw clipboard indicator
     if (this.clipboardShapes.length > 0) {
@@ -2316,7 +2349,8 @@ export class Game {
     this.canvas.addEventListener("touchmove", this.touchMoveHandler, { passive: false });
 
     this.canvas.addEventListener("click", (e) => {
-      if (this.selectedTool === "hand") return;
+      // The click that starts a text must not select something else
+      if (this.selectedTool === "hand" || this.typingId) return;
       const rect = this.canvas.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;

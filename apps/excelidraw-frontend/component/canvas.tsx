@@ -9,6 +9,8 @@ import { SignOutButton } from "./SignOutButton";
 import { DownloadButton } from "./DownloadButton";
 import { ShareButton } from "./ShareButton";
 import { LiveCursors } from "./LiveCursors";
+import { TextOptionsBar } from "./TextOptionsBar";
+import { DEFAULT_TEXT_OPTIONS, type TextOptions } from "@/draw/textOptions";
 
 
 export type Tool = "hand" | "circle" | "rect" | "line" | "erase" | "pencil" | "text" | "colorpicker";
@@ -78,6 +80,13 @@ export function Canvas({
     const [gradientColors, setGradientColors] = useState(["#FF6B6B", "#4ECDC4"]);
     const [textColor, setTextColor] = useState("#1565C0");
     const [designColor, setDesignColor] = useState("#1E293B");
+    const [textLook, setTextLook] = useState({ selected: false, options: DEFAULT_TEXT_OPTIONS });
+    const showTextOptions = selectedTool === "text" || textLook.selected;
+
+    const changeText = (change: Partial<TextOptions>) => {
+        if (change.color) setTextColor(change.color);
+        game?.setTextOptions(change);
+    };
 
     const mlBackendUrl = getMLBackendUrl();
 
@@ -95,7 +104,11 @@ export function Canvas({
         switch (selectedColorType) {
             case 'stroke': setStrokeColor(color); break;
             case 'fill': setFillColor(color); break;
-            case 'text': setTextColor(color); break;
+            case 'text':
+                // Half a color can be in the box while it is typed
+                if (/^#[0-9a-f]{6}$/i.test(color)) changeText({ color });
+                else setTextColor(color);
+                break;
         }
     };
 
@@ -334,13 +347,17 @@ export function Canvas({
             }
         };
 
+        const handleTextOptions = (event: Event) => setTextLook((event as CustomEvent).detail);
+
         if (canvasRef.current) {
+            canvasRef.current.addEventListener('textOptions', handleTextOptions);
             canvasRef.current.addEventListener('textTap', handleTextTap);
             canvasRef.current.addEventListener('textEdit', handleTextEdit as EventListener);
             canvasRef.current.addEventListener('colorPicked', handleColorPicked as EventListener);
             canvasRef.current.addEventListener('typingFinished', handleTypingFinished);
             return () => {
                 clearTimeout(tapTimeout);
+                canvasRef.current?.removeEventListener('textOptions', handleTextOptions);
                 canvasRef.current?.removeEventListener('textTap', handleTextTap);
                 canvasRef.current?.removeEventListener('textEdit', handleTextEdit as EventListener);
                 canvasRef.current?.removeEventListener('colorPicked', handleColorPicked as EventListener);
@@ -722,6 +739,8 @@ export function Canvas({
                     </div>
                 </div>
 
+                {showTextOptions && <TextOptionsBar options={textLook.options} onChange={changeText} />}
+
                 {/* Mobile Color Panel - Top Right */}
                 <div className="absolute top-4 right-4 flex flex-col items-end space-y-2 pointer-events-none">
                     <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-2xl p-3 border border-gray-200/60 shadow-lg">
@@ -783,7 +802,7 @@ export function Canvas({
                 </div>
 
                 {/* Status Indicators - Bottom Left, above the toolbar where there is no room beside it */}
-                <div className="absolute bottom-24 md:bottom-4 left-4 pointer-events-none">
+                <div className={`absolute ${showTextOptions ? 'bottom-48' : 'bottom-24'} md:bottom-4 left-4 pointer-events-none`}>
                     <div className="flex flex-col space-y-2">
                         <div className={`px-2 py-1 rounded text-xs font-medium ${
                             isConnected 

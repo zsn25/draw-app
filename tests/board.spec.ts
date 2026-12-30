@@ -575,17 +575,7 @@ test("on a phone, the Text tool opens a field to type in", async ({ browser }) =
     await page.keyboard.insertText(" phonee");
     await page.keyboard.press("Backspace");
     await expect.poll(texts).toEqual(["Hello phone"]);
-    // The green squares to resize it by would cover its first and last letters.
-    const squares = () => page.evaluate(() => {
-        const canvas = document.querySelector("canvas")!;
-        const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4) if (data[i] === 0x4e && data[i + 1] === 0xcd && data[i + 2] === 0xc4) count++;
-        return count;
-    });
-    expect(await squares()).toBe(0);
     await page.keyboard.press("Enter");
-    await expect.poll(squares).toBeGreaterThan(50);
     expect(await typing()).toBe(false);
 
     // Closing the keyboard ends typing as well, and a text left empty doesn't stay.
@@ -600,6 +590,70 @@ test("on a phone, the Text tool opens a field to type in", async ({ browser }) =
     // One Undo takes back a whole text.
     await page.getByTitle("Undo").tap();
     await expect.poll(texts).toEqual(["Hello phone"]);
+    await context.close();
+});
+
+test("text can have its own font, size, color and be bold, before and after typing", async ({ browser }) => {
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 780 } });
+    const page = await context.newPage();
+    const { roomId } = await openNewBoard(page);
+    const box = (await page.locator("canvas").boundingBox())!;
+    const options = page.getByRole("group", { name: "Text options" });
+    const option = (name: string) => options.getByRole("button", { name, exact: true });
+    const text = async () => {
+        const [shape] = (await savedShapes(roomId)).filter((s) => s.type === "text") as any[];
+        return shape && { text: shape.text, font: shape.font, size: shape.fontSize, bold: shape.bold, color: shape.color };
+    };
+    await expect(options).toHaveCount(0);
+    await page.getByRole("button", { name: "Text", exact: true }).tap();
+    for (const name of ["Normal font", "Book font", "Typewriter font", "Handwriting font", "Bold", "Smaller text", "Larger text", "Red text", "Black text"]) {
+        await expect(option(name)).toBeInViewport({ ratio: 1 });
+    }
+
+    // Before typing
+    for (const name of ["Handwriting font", "Larger text", "Larger text", "Red text"]) await option(name).tap();
+    await expect(option("Handwriting font")).toHaveAttribute("aria-pressed", "true");
+    await page.touchscreen.tap(box.x + 100, box.y + 300);
+    await expect(page.getByLabel("Text on the board")).toBeFocused();
+    await page.keyboard.insertText("Hello");
+    // While typing, without closing the keyboard
+    await option("Bold").tap();
+    await expect(page.getByLabel("Text on the board")).toBeFocused();
+    await page.keyboard.insertText(" you");
+    const typed = { text: "Hello you", font: "hand", size: 24, bold: true, color: "#D32F2F" };
+    await expect.poll(text).toEqual(typed);
+    await page.keyboard.press("Enter");
+
+    // Afterwards, and Undo takes it back
+    await option("Typewriter font").tap();
+    await expect.poll(text).toEqual({ ...typed, font: "mono" });
+    await page.getByTitle("Undo").tap();
+    await expect.poll(text).toEqual(typed);
+
+    // What is selected has a dotted outline, and none of the filled squares there used to be.
+    const pixels = (wanted: number[]) => page.evaluate(([r, g, b]) => {
+        const canvas = document.querySelector("canvas")!;
+        const { data } = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i] === r && data[i + 1] === g && data[i + 2] === b) count++;
+        return count;
+    }, wanted);
+    expect(await pixels([0x4e, 0xcd, 0xc4])).toBe(0);
+    expect(await pixels([0x64, 0x74, 0x8b])).toBeGreaterThan(20);
+
+    // Touching the letters takes hold of the text, also after touching elsewhere.
+    await page.getByRole("button", { name: "Hand", exact: true }).tap();
+    await page.getByRole("button", { name: "Rectangle", exact: true }).tap();
+    await page.touchscreen.tap(box.x + 140, box.y + 315);
+    await expect(options).toBeVisible();
+    expect((await savedShapes(roomId)).filter((s) => s.type === "rect")).toEqual([]);
+
+    // Text grows when zooming in, like everything else.
+    const ink = () => inkIn(page, { x1: box.x, y1: box.y + 200, x2: box.x + 390, y2: box.y + 500 });
+    const before = await ink();
+    await page.mouse.move(box.x + 110, box.y + 310);
+    for (let i = 0; i < 4; i++) await page.mouse.wheel(0, -100);
+    await expect.poll(ink).toBeGreaterThan(before * 1.4);
     await context.close();
 });
 
