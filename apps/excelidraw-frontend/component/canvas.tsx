@@ -1,309 +1,145 @@
-import { initDraw } from "@/draw";
-import { useEffect, useRef, useState } from "react";
-import { IconButton } from "./IconButton";
-import { Circle, Pencil, RectangleHorizontalIcon, Eraser, Users, Settings, Undo2, Redo2, Palette, X, Minus, Brain, Sparkles, Upload, Shapes, Layout, Type, Wand2, Download as DownloadIcon, Copy, Trash2, Hand, Layers, Eye, EyeOff, Droplets, Pipette, PenLine } from "lucide-react";
-import { Game } from "@/draw/Game";
-import { AI_ENABLED, getMLBackendUrl } from "@/config";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    ArrowUpRight, BringToFront, Circle, Copy, Diamond, Eraser, Hand, Maximize, Minus, MousePointer2, Palette, Pencil, Pipette, Plus, Redo2,
+    SendToBack, Slash, Square, Trash2, Type, Undo2, Users,
+} from "lucide-react";
+import { Game, type BoardState, type Tool } from "@/draw/Game";
+import { rememberBoard } from "@/lib/recentBoards";
+import { saveAs } from "@/lib/saveAs";
+import { useTheme } from "@/lib/theme";
+import { Dialog } from "./Dialog";
+import { floating, plainButton, primaryButton } from "./styles";
 import { DrawingIndicator } from "./DrawingIndicator";
-import { SignOutButton } from "./SignOutButton";
-import { DownloadButton } from "./DownloadButton";
-import { ShareButton } from "./ShareButton";
+import { ExportDialog } from "./ExportDialog";
+import { HelpDialog } from "./HelpDialog";
+import { IconButton } from "./IconButton";
 import { LiveCursors } from "./LiveCursors";
+import { LogoMark } from "./Logo";
+import { MainMenu } from "./MainMenu";
+import { ShareButton } from "./ShareButton";
+import { StylePanel } from "./StylePanel";
 import { TextOptionsBar } from "./TextOptionsBar";
-import { DEFAULT_TEXT_OPTIONS, type TextOptions } from "@/draw/textOptions";
 
+const TOOLS: { tool: Tool; label: string; key: string; icon: typeof Hand }[] = [
+    { tool: "select", label: "Select", key: "V", icon: MousePointer2 },
+    { tool: "hand", label: "Hand", key: "H", icon: Hand },
+    { tool: "pencil", label: "Pencil", key: "P", icon: Pencil },
+    { tool: "rect", label: "Rectangle", key: "R", icon: Square },
+    { tool: "diamond", label: "Diamond", key: "D", icon: Diamond },
+    { tool: "circle", label: "Circle", key: "O", icon: Circle },
+    { tool: "arrow", label: "Arrow", key: "A", icon: ArrowUpRight },
+    { tool: "line", label: "Line", key: "L", icon: Slash },
+    { tool: "text", label: "Text", key: "T", icon: Type },
+    { tool: "erase", label: "Eraser", key: "E", icon: Eraser },
+    { tool: "colorpicker", label: "Color Picker", key: "I", icon: Pipette },
+];
+const STYLED_TOOLS: Tool[] = ["pencil", "rect", "diamond", "circle", "arrow", "line"];
 
-export type Tool = "hand" | "circle" | "rect" | "line" | "erase" | "pencil" | "text" | "colorpicker";
+const WELCOMED = "drawsync-welcomed";
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
-interface AIAnalysisResult {
-  shapes?: any;
-  diagram?: any;
-  text?: any;
-  suggestions?: any;
-}
-
-export function Canvas({
-    roomId,
-    socket
-}: {
-    socket: WebSocket;
-    roomId: string;
-}) {
+export function Canvas({ roomId, socket }: { roomId: string; socket: WebSocket }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const [game, setGame] = useState<Game>();
-    const [selectedTool, setSelectedTool] = useState<Tool>("line");
+    const [board, setBoard] = useState<BoardState | null>(null);
     const [isConnected, setIsConnected] = useState(false);
     const [participantCount, setParticipantCount] = useState(1);
-    const [showWelcome, setShowWelcome] = useState(true);
-    const [isPanning, setIsPanning] = useState(false);
-    const [history, setHistory] = useState({ canUndo: false, canRedo: false });
-    
-    // AI Tools State
-    const [showAIPanel, setShowAIPanel] = useState(false);
-    const [aiLoading, setAiLoading] = useState(false);
-    const [aiOperation, setAiOperation] = useState('');
-    const [aiResult, setAiResult] = useState<AIAnalysisResult | null>(null);
-    const [aiError, setAiError] = useState('');
-    const [selectedFile, setSelectedFile] = useState<File | null>(null);
-    const [aiPrompt, setAiPrompt] = useState('');
-    const [aiContext, setAiContext] = useState('');
-    
-    // Text Tool State - Now integrated with Game.ts
-    const [isTyping, setIsTyping] = useState(false);
-    const [currentTextShapeId, setCurrentTextShapeId] = useState<string | null>(null);
-    const [textInput, setTextInput] = useState('');
+    const { theme, dark, choose: chooseTheme } = useTheme();
+
+    const [dialog, setDialog] = useState<"welcome" | "help" | "export" | "clear" | null>(null);
+    // A file that was chosen, until it is clear where its shapes go
+    const [file, setFile] = useState<{ name: string; text: string } | null>(null);
+    const [message, setMessage] = useState<{ text: string } | null>(null);
+    const notify = useCallback((text: string) => setMessage({ text }), []);
+    // On small screens the style panel opens with a button
+    const [styleOpen, setStyleOpen] = useState(false);
+    const fileInputRef = useRef<HTMLInputElement>(null);
+
+    const [typing, setTyping] = useState(false);
+    const [textInput, setTextInput] = useState("");
     const textFieldRef = useRef<HTMLInputElement>(null);
     // Where a tap is about to start a text, on the board
     const textTapRef = useRef<{ x: number; y: number } | null>(null);
-    
-    // Live AI Shape Recognition
-    const [liveAIShape, setLiveAIShape] = useState(false);
-    const [shapeDetectionTimeout, setShapeDetectionTimeout] = useState<NodeJS.Timeout | null>(null);
-    const [lastDrawnShape, setLastDrawnShape] = useState<any>(null);
-    const [isConvertingShape, setIsConvertingShape] = useState(false);
-    
-    // UI State
-    const [showQuickTips, setShowQuickTips] = useState(true);
-    
-    // Styling State
-    const [showStylingPanel, setShowStylingPanel] = useState(false);
-    const [showLayersPanel, setShowLayersPanel] = useState(false);
-    const [showColorPopup, setShowColorPopup] = useState(false);
-    const [colorPopupPosition, setColorPopupPosition] = useState({ x: 0, y: 0 });
-    const [selectedColorType, setSelectedColorType] = useState<'stroke' | 'fill' | 'text'>('stroke');
-    const [fillColor, setFillColor] = useState("#E3F2FD");
-    const [strokeColor, setStrokeColor] = useState("#1976D2");
-    const [strokeWidth, setStrokeWidth] = useState(2);
-    const [opacity, setOpacity] = useState(1);
-    const [strokeStyle, setStrokeStyle] = useState<"solid" | "dashed" | "dotted" | "dash-dot">("solid");
-    const [gradientType, setGradientType] = useState<"none" | "linear" | "radial">("none");
-    const [gradientColors, setGradientColors] = useState(["#FF6B6B", "#4ECDC4"]);
-    const [textColor, setTextColor] = useState("#1565C0");
-    const [designColor, setDesignColor] = useState("#1E293B");
-    const [textLook, setTextLook] = useState({ selected: false, options: DEFAULT_TEXT_OPTIONS });
-    const showTextOptions = selectedTool === "text" || textLook.selected;
-
-    const changeText = (change: Partial<TextOptions>) => {
-        if (change.color) setTextColor(change.color);
-        game?.setTextOptions(change);
-    };
-
-    const mlBackendUrl = getMLBackendUrl();
-
-    // Color helper functions
-    const getCurrentColor = () => {
-        switch (selectedColorType) {
-            case 'stroke': return strokeColor;
-            case 'fill': return fillColor;
-            case 'text': return textColor;
-            default: return strokeColor;
-        }
-    };
-
-    const setCurrentColor = (color: string) => {
-        switch (selectedColorType) {
-            case 'stroke': setStrokeColor(color); break;
-            case 'fill': setFillColor(color); break;
-            case 'text':
-                // Half a color can be in the box while it is typed
-                if (/^#[0-9a-f]{6}$/i.test(color)) changeText({ color });
-                else setTextColor(color);
-                break;
-        }
-    };
-
-    const getCurrentColorPalette = () => {
-        switch (selectedColorType) {
-            case 'stroke':
-                return [
-                    '#1976D2', '#1565C0', '#0D47A1', '#1E88E5', '#2196F3', '#42A5F5',
-                    '#64B5F6', '#90CAF9', '#BBDEFB', '#E3F2FD', '#00BCD4', '#00ACC1',
-                    '#2E7D32', '#388E3C', '#4CAF50', '#66BB6A', '#81C784', '#A5D6A7',
-                    '#F57C00', '#FF9800', '#FFA726', '#FFB74D', '#FFCC80', '#FFE0B2',
-                    '#7B1FA2', '#8E24AA', '#9C27B0', '#AB47BC', '#BA68C8', '#CE93D8',
-                    '#D32F2F', '#E53935', '#F44336', '#EF5350', '#E57373', '#FFCDD2'
-                ];
-            case 'fill':
-                return [
-                    '#E3F2FD', '#BBDEFB', '#90CAF9', '#64B5F6', '#42A5F5', '#2196F3',
-                    '#1E88E5', '#1976D2', '#1565C0', '#0D47A1', '#E1F5FE', '#B3E5FC',
-                    '#81D4FA', '#4FC3F7', '#29B6F6', '#03A9F4', '#00BCD4', '#00ACC1',
-                    '#E8F5E8', '#C8E6C9', '#A5D6A7', '#81C784', '#66BB6A', '#4CAF50',
-                    '#FFF3E0', '#FFE0B2', '#FFCC80', '#FFB74D', '#FFA726', '#FF9800',
-                    '#FCE4EC', '#F8BBD9', '#F48FB1', '#F06292', '#EC407A', '#E91E63',
-                    '#F3E5F5', '#E1BEE7', '#CE93D8', '#BA68C8', '#AB47BC', '#9C27B0'
-                ];
-            case 'text':
-                return [
-                    '#0D47A1', '#1565C0', '#1976D2', '#1E88E5', '#2196F3', '#42A5F5',
-                    '#64B5F6', '#90CAF9', '#BBDEFB', '#E3F2FD', '#000000', '#424242',
-                    '#616161', '#757575', '#9E9E9E', '#BDBDBD', '#E0E0E0', '#F5F5F5',
-                    '#2E7D32', '#388E3C', '#4CAF50', '#66BB6A', '#81C784', '#A5D6A7',
-                    '#D84315', '#E64A19', '#F4511E', '#FF5722', '#FF7043', '#FF8A65',
-                    '#6A1B9A', '#7B1FA2', '#8E24AA', '#9C27B0', '#AB47BC', '#BA68C8',
-                    '#1565C0', '#1976D2', '#1E88E5', '#2196F3', '#42A5F5', '#64B5F6'
-                ];
-            default:
-                return [];
-        }
-    };
+    // How much of the page a phone's keyboard covers
+    const [keyboard, setKeyboard] = useState(0);
 
     useEffect(() => {
-        game?.setTool(selectedTool);
-        
-        // Update cursor style based on selected tool
-        if (canvasRef.current) {
-            switch (selectedTool) {
-                case "hand":
-                    canvasRef.current.style.cursor = "grab";
-                    break;
-                case "colorpicker":
-                    canvasRef.current.style.cursor = "crosshair";
-                    break;
-                case "text":
-                    canvasRef.current.style.cursor = "text";
-                    break;
-                case "pencil":
-                    canvasRef.current.style.cursor = "crosshair";
-                    break;
-                default:
-                    canvasRef.current.style.cursor = "crosshair";
-                    break;
-            }
-        }
-    }, [selectedTool, game]);
-
-    // Styling effects
-    useEffect(() => {
-        if (game) {
-            game.setFillColor(fillColor);
-            game.setStrokeColor(strokeColor);
-            game.setStrokeWidth(strokeWidth);
-            game.setOpacity(opacity);
-            game.setStrokeStyle(strokeStyle);
-            game.setTextColor(textColor);
-            game.setDesignColor(designColor);
-            
-            if (gradientType !== "none") {
-                game.setGradient({
-                    type: gradientType,
-                    colors: gradientColors,
-                    stops: [0, 1],
-                    angle: 45
-                });
-            } else {
-                game.setGradient(undefined);
-            }
-        }
-    }, [game, fillColor, strokeColor, strokeWidth, opacity, strokeStyle, gradientType, gradientColors, textColor, designColor]);
+        if (!canvasRef.current) return;
+        const g = new Game(canvasRef.current, roomId, socket);
+        g.subscribe(setBoard);
+        setGame(g);
+        return () => g.destroy();
+    }, [roomId, socket]);
 
     useEffect(() => {
-        if (canvasRef.current) {
-            const g = new Game(canvasRef.current, roomId, socket);
-            setGame(g);
-
-            // Initialize canvas with text rendering
-            const ctx = canvasRef.current.getContext('2d');
-            if (ctx) {
-                ctx.font = '16px Arial';
-                ctx.fillStyle = '#1565C0';
-            }
-
-            // Add event listener for quick tips toggle
-            const handleToggleQuickTips = () => {
-                setShowQuickTips(prev => !prev);
-            };
-            
-            // Add event listener for panning state
-            const handlePanningState = (e: Event) => {
-                const customEvent = e as CustomEvent;
-                setIsPanning(customEvent.detail.isPanning);
-            };
-            
-            canvasRef.current.addEventListener('toggleQuickTips', handleToggleQuickTips);
-            canvasRef.current.addEventListener('panningState', handlePanningState);
-
-            const handleHistory = (e: Event) => setHistory((e as CustomEvent).detail);
-            canvasRef.current.addEventListener('historyChanged', handleHistory);
-
-            return () => {
-                g.destroy();
-                g.stopCursorBlink();
-                canvasRef.current?.removeEventListener('toggleQuickTips', handleToggleQuickTips);
-                canvasRef.current?.removeEventListener('panningState', handlePanningState);
-                canvasRef.current?.removeEventListener('historyChanged', handleHistory);
-            }
-        }
-    }, [canvasRef]);
+        if (!localStorage.getItem(WELCOMED)) setDialog("welcome");
+    }, []);
 
     useEffect(() => {
-        if (socket) {
-            setIsConnected(socket.readyState === WebSocket.OPEN);
-            
-            const handleOpen = () => {
-                setIsConnected(true);
-                socket.send(JSON.stringify({
-                    type: "get_participant_count",
-                    roomId: roomId
-                }));
-            };
-            const handleClose = () => setIsConnected(false);
-            
-            const handleMessage = (event: MessageEvent) => {
-                try {
-                    const data = JSON.parse(event.data);
-                    
-                    if (data.type === "participant_count_update" && data.roomId === roomId) {
-                        console.log(`Participant count updated: ${data.count} users in room ${roomId}`);
-                        setParticipantCount(data.count);
-                    }
-                } catch (error) {
-                    console.error("Error parsing WebSocket message:", error);
-                }
-            };
-            
-            socket.addEventListener('open', handleOpen);
-            socket.addEventListener('close', handleClose);
-            socket.addEventListener('message', handleMessage);
-            // Usually it is open already, and the count sent on joining may have come and gone
-            if (socket.readyState === WebSocket.OPEN) handleOpen();
+        if (!message) return;
+        const timer = setTimeout(() => setMessage(null), 4000);
+        return () => clearTimeout(timer);
+    }, [message]);
 
-            return () => {
-                socket.removeEventListener('open', handleOpen);
-                socket.removeEventListener('close', handleClose);
-                socket.removeEventListener('message', handleMessage);
-            };
-        }
+    useEffect(() => {
+        const viewport = window.visualViewport;
+        if (!viewport) return;
+        const measure = () => {
+            const covered = window.innerHeight - viewport.height - viewport.offsetTop;
+            setKeyboard(covered > 120 ? covered : 0);
+        };
+        viewport.addEventListener("resize", measure);
+        viewport.addEventListener("scroll", measure);
+        return () => {
+            viewport.removeEventListener("resize", measure);
+            viewport.removeEventListener("scroll", measure);
+        };
+    }, []);
+
+    useEffect(() => {
+        const askCount = () => {
+            setIsConnected(true);
+            socket.send(JSON.stringify({ type: "get_participant_count", roomId }));
+        };
+        const handleClose = () => setIsConnected(false);
+        const handleMessage = (event: MessageEvent) => {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type !== "participant_count_update" || data.roomId !== roomId) return;
+                setParticipantCount(data.count);
+                // Only a board that exists is counted with us on it
+                if (data.count > 0) rememberBoard(roomId);
+            } catch {
+                // Not for us
+            }
+        };
+        socket.addEventListener("open", askCount);
+        socket.addEventListener("close", handleClose);
+        socket.addEventListener("message", handleMessage);
+        // Usually it is open already, and the count sent on joining may have come and gone
+        if (socket.readyState === WebSocket.OPEN) askCount();
+        return () => {
+            socket.removeEventListener("open", askCount);
+            socket.removeEventListener("close", handleClose);
+            socket.removeEventListener("message", handleMessage);
+        };
     }, [socket, roomId]);
 
-    // Update text shape when typing
+    // The board says where a text is typed
     useEffect(() => {
-        if (isTyping && currentTextShapeId && game) {
-            const textShape = game.existingShapes.find(shape => 
-                shape.type === 'text' && shape.id === currentTextShapeId
-            ) as any;
-            
-            if (textShape) {
-                textShape.text = textInput;
-                game.clearCanvas();
-                game.sendEdit(textShape, false);
-            }
-        }
-    }, [textInput, isTyping, currentTextShapeId, game, roomId]);
-
-    // Listen for text edit events from Game.ts
-    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
         // Taps and clicks go through the text field, except where it is wanted
         const placeTextField = (x: number, y: number) => {
             const field = textFieldRef.current;
             if (!field) return;
             field.style.left = `${x - 12}px`;
             field.style.top = `${y - 12}px`;
-            field.style.pointerEvents = 'auto';
+            field.style.pointerEvents = "auto";
         };
         const removeTextField = () => {
             textTapRef.current = null;
-            if (textFieldRef.current) textFieldRef.current.style.pointerEvents = 'none';
+            if (textFieldRef.current) textFieldRef.current.style.pointerEvents = "none";
         };
 
         let tapTimeout: ReturnType<typeof setTimeout>;
@@ -315,348 +151,111 @@ export function Canvas({
             clearTimeout(tapTimeout);
             tapTimeout = setTimeout(() => { if (textTapRef.current) removeTextField(); }, 700);
         };
-
-        const handleTextEdit = (event: CustomEvent) => {
-            const { shapeId, text, x, y } = event.detail;
-            setCurrentTextShapeId(shapeId);
-            setTextInput(text || '');
-            setIsTyping(true);
-            if (game) {
-                game.startCursorBlink();
-            }
+        const handleTextEdit = (event: Event) => {
+            const { text, x, y } = (event as CustomEvent).detail;
+            setTextInput(text);
+            setTyping(true);
             // Phones scroll to where the field is
             textTapRef.current = null;
             placeTextField(x, y);
             textFieldRef.current?.focus();
         };
-
         const handleTypingFinished = () => {
-            setIsTyping(false);
-            setCurrentTextShapeId(null);
-            setTextInput('');
+            setTextInput("");
+            setTyping(false);
             removeTextField();
             textFieldRef.current?.blur();
         };
 
-        const handleColorPicked = (event: CustomEvent) => {
-            const { fillColor, strokeColor, textColor } = event.detail;
-            setFillColor(fillColor);
-            setStrokeColor(strokeColor);
-            if (textColor) {
-                setTextColor(textColor);
-            }
+        canvas.addEventListener("textTap", handleTextTap);
+        canvas.addEventListener("textEdit", handleTextEdit);
+        canvas.addEventListener("typingFinished", handleTypingFinished);
+        return () => {
+            clearTimeout(tapTimeout);
+            canvas.removeEventListener("textTap", handleTextTap);
+            canvas.removeEventListener("textEdit", handleTextEdit);
+            canvas.removeEventListener("typingFinished", handleTypingFinished);
         };
+    }, []);
 
-        const handleTextOptions = (event: Event) => setTextLook((event as CustomEvent).detail);
-
-        if (canvasRef.current) {
-            canvasRef.current.addEventListener('textOptions', handleTextOptions);
-            canvasRef.current.addEventListener('textTap', handleTextTap);
-            canvasRef.current.addEventListener('textEdit', handleTextEdit as EventListener);
-            canvasRef.current.addEventListener('colorPicked', handleColorPicked as EventListener);
-            canvasRef.current.addEventListener('typingFinished', handleTypingFinished);
-            return () => {
-                clearTimeout(tapTimeout);
-                canvasRef.current?.removeEventListener('textOptions', handleTextOptions);
-                canvasRef.current?.removeEventListener('textTap', handleTextTap);
-                canvasRef.current?.removeEventListener('textEdit', handleTextEdit as EventListener);
-                canvasRef.current?.removeEventListener('colorPicked', handleColorPicked as EventListener);
-                canvasRef.current?.removeEventListener('typingFinished', handleTypingFinished);
-            };
+    const saveFile = useCallback(() => {
+        if (!game || game.isEmpty) {
+            notify("The board is empty");
+            return;
         }
-    }, [game]);
+        saveAs(new Blob([game.saveFile()], { type: "application/json" }), `drawsync-board-${roomId}.drawsync`);
+        notify("Board saved to a file");
+    }, [game, notify, roomId]);
 
-    // Close color popup when clicking outside
+    const exportImage = useCallback(() => {
+        if (!game || game.isEmpty) notify("The board is empty");
+        else setDialog("export");
+    }, [game, notify]);
+
+    const openShapes = useCallback((text: string, replace: boolean) => {
+        setFile(null);
+        try {
+            const { opened, skipped } = game!.openFile(text, replace);
+            notify(`Opened ${opened} ${opened === 1 ? "shape" : "shapes"}${skipped ? `. ${skipped} could not be opened.` : ""}`);
+        } catch (error) {
+            notify(error instanceof Error ? error.message : "Couldn't open this file");
+        }
+    }, [game, notify]);
+
+    const chooseFile = useCallback(async (chosen: File | undefined) => {
+        if (!chosen || !game) return;
+        if (chosen.size > MAX_FILE_BYTES) {
+            notify("This file is too large. The most is 10 MB.");
+            return;
+        }
+        const text = await chosen.text();
+        if (game.isEmpty) openShapes(text, true);
+        else setFile({ name: chosen.name, text });
+    }, [game, notify, openShapes]);
+
     useEffect(() => {
-        const handleClickOutside = (event: MouseEvent) => {
-            if (showColorPopup) {
-                setShowColorPopup(false);
-            }
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (document.querySelector('[role="dialog"]')) return;
+            const command = (e.ctrlKey || e.metaKey) && !e.altKey;
+            const key = e.key.toLowerCase();
+            const action = command && !e.shiftKey && key === "o" ? () => fileInputRef.current?.click()
+                : command && !e.shiftKey && key === "s" ? saveFile
+                : command && e.shiftKey && key === "e" ? exportImage
+                : !command && e.key === "?" && !(e.target as HTMLElement).closest?.("input, textarea") ? () => setDialog("help")
+                : null;
+            if (!action) return;
+            e.preventDefault();
+            action();
         };
+        document.addEventListener("keydown", onKeyDown);
+        return () => document.removeEventListener("keydown", onKeyDown);
+    }, [saveFile, exportImage]);
 
-        if (showColorPopup) {
-            document.addEventListener('click', handleClickOutside);
-            return () => {
-                document.removeEventListener('click', handleClickOutside);
-            };
-        }
-    }, [showColorPopup]);
-
-    // AI Tools Functions
-    const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        if (file) {
-            setSelectedFile(file);
-            setAiError('');
-        }
-    };
-
-    const runCompleteAIAnalysis = async () => {
-        if (!selectedFile) {
-            setAiError('Please select an image first');
-            return;
-        }
-
-        setAiLoading(true);
-        setAiOperation('Running complete AI analysis...');
-        setAiError('');
-
-        try {
-            const formData = new FormData();
-            formData.append('image', selectedFile);
-            formData.append('include_ocr', 'true');
-            formData.append('include_shape_recognition', 'true');
-            formData.append('include_diagram_detection', 'true');
-
-            const response = await fetch(`${mlBackendUrl}/ai/complete-analysis`, {
-                method: 'POST',
-                body: formData,
-            });
-
-            if (!response.ok) {
-                throw new Error(`Complete analysis failed: ${response.statusText}`);
-            }
-
-            const result = await response.json();
-            setAiResult(result.analysis);
-            
-        } catch (err) {
-            setAiError(err instanceof Error ? err.message : 'Complete analysis failed');
-        } finally {
-            setAiLoading(false);
-            setAiOperation('');
-        }
-    };
-
-    const suggestDiagram = async () => {
-        if (!aiPrompt.trim()) {
-            setAiError('Please enter a description');
-            return;
-        }
-
-        setAiLoading(true);
-        setAiOperation('Getting diagram suggestions...');
-        setAiError('');
-
-        try {
-            const formData = new FormData();
-            formData.append('description', aiPrompt);
-
-            const response = await fetch(`${mlBackendUrl}/ai/suggest-diagram`, {
-                method: 'POST',
-                body: formData,
-            });
-
-            if (!response.ok) {
-                throw new Error(`Suggestion failed: ${response.statusText}`);
-            }
-
-            const result = await response.json();
-            setAiResult({ suggestions: result });
-            
-        } catch (err) {
-            setAiError(err instanceof Error ? err.message : 'Suggestion failed');
-        } finally {
-            setAiLoading(false);
-            setAiOperation('');
-        }
-    };
-
-    const downloadImage = (base64Data: string, filename: string) => {
-        const link = document.createElement('a');
-        link.href = `data:image/png;base64,${base64Data}`;
-        link.download = filename;
-        link.click();
-    };
-
-    // Live AI Shape Recognition Functions
-    const enableLiveAIShape = () => {
-        setLiveAIShape(true);
-        // Add event listener to canvas for drawing detection
-        if (canvasRef.current) {
-            canvasRef.current.addEventListener('mouseup', handleDrawingComplete);
-            canvasRef.current.addEventListener('touchend', handleDrawingComplete);
-        }
-    };
-
-    const disableLiveAIShape = () => {
-        setLiveAIShape(false);
-        if (canvasRef.current) {
-            canvasRef.current.removeEventListener('mouseup', handleDrawingComplete);
-            canvasRef.current.removeEventListener('touchend', handleDrawingComplete);
-        }
-        if (shapeDetectionTimeout) {
-            clearTimeout(shapeDetectionTimeout);
-        }
-    };
-
-    const handleDrawingComplete = () => {
-        if (!liveAIShape || selectedTool !== 'pencil') return;
-        
-        // Clear previous timeout
-        if (shapeDetectionTimeout) {
-            clearTimeout(shapeDetectionTimeout);
-        }
-        
-        // Wait a bit for the drawing to complete, then analyze
-        const timeout = setTimeout(() => {
-            analyzeAndConvertShape();
-        }, 1000); // 1 second delay
-        
-        setShapeDetectionTimeout(timeout);
-    };
-
-    const analyzeAndConvertShape = async () => {
-        if (!canvasRef.current || !liveAIShape) return;
-        
-        setIsConvertingShape(true);
-        
-        try {
-            // Convert canvas to blob
-            const blob = await new Promise<Blob>((resolve) => {
-                canvasRef.current!.toBlob((blob) => {
-                    resolve(blob!);
-                }, 'image/png');
-            });
-            
-            // Create file from blob
-            const file = new File([blob], 'drawn-shape.png', { type: 'image/png' });
-            
-            // Send to AI backend for shape recognition
-            const formData = new FormData();
-            formData.append('image', file);
-            formData.append('clean_shapes', 'true');
-            
-            const response = await fetch(`${mlBackendUrl}/ai/shape-recognition`, {
-                method: 'POST',
-                body: formData,
-            });
-            
-            if (!response.ok) {
-                throw new Error('Shape recognition failed');
-            }
-            
-            const result = await response.json();
-            
-            if (result.shapes && result.shapes.length > 0 && result.cleaned_image) {
-                // Replace the rough drawing with the cleaned shape
-                replaceCanvasWithCleanedShape(result.cleaned_image);
-                setLastDrawnShape(result);
-                
-                // Show success message
-                setAiError('');
-                
-                // Show success notification
-                setTimeout(() => {
-                    setAiError('Shape converted successfully! ✨');
-                    setTimeout(() => setAiError(''), 3000);
-                }, 100);
-            }
-            
-        } catch (err) {
-            console.error('Live shape recognition failed:', err);
-            setAiError('Shape conversion failed. Try drawing more clearly.');
-        } finally {
-            setIsConvertingShape(false);
-        }
-    };
-
-    const replaceCanvasWithCleanedShape = (cleanedImageBase64: string) => {
-        if (!canvasRef.current) return;
-        
-        const ctx = canvasRef.current.getContext('2d');
-        if (!ctx) return;
-        const img = new Image();
-        img.onload = () => {
-            ctx.clearRect(0, 0, canvasRef.current!.width, canvasRef.current!.height);
-            
-            // Draw the cleaned shape
-            img.src = `data:image/png;base64,${cleanedImageBase64}`;
-            
-            // Notify the game about the change
-            if (game) {
-                // The canvas has been updated with the cleaned shape
-                console.log('Canvas updated with cleaned shape');
-            }
-        };
-        img.src = `data:image/png;base64,${cleanedImageBase64}`;
-    };
-
-    // Text Tool Functions - Now handled by Game.ts
-    const handleCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
-        // Text tool is now handled by Game.ts
-        // This function is kept for compatibility but doesn't handle text anymore
-    };
-
-    // Text handling is now integrated with Game.ts
-    // Old text functions removed - text is now handled as shapes
-
-    // Text functions removed - now handled by Game.ts as shapes
+    const tool = board?.tool ?? "pencil";
+    const selected = board?.selected ?? null;
+    const showTextOptions = !!board && (tool === "text" || selected === "text");
+    const hasStyle = !!board && (selected ? selected !== "text" : STYLED_TOOLS.includes(tool));
+    // Over the keyboard there is only room for the text options
+    const aboveKeyboard = typing && keyboard > 0;
 
     return (
         // As high as what is visible, and clear of a phone's own buttons, which can cover the bottom
-        <div className="h-dvh pb-[env(safe-area-inset-bottom)] bg-white flex flex-col overflow-hidden">
-            {/* Mobile Header */}
-            <div className="bg-white border-b border-gray-200 px-3 py-2 flex-shrink-0">
-                <div className="flex items-center justify-between">
-                    <div className="flex items-center space-x-3">
-                        <div className="flex items-center space-x-2">
-                            <div className="w-7 h-7 bg-black rounded-lg flex items-center justify-center">
-                                <PenLine className="w-4 h-4 text-white" />
-                            </div>
-                            <h1 className="text-base font-semibold text-gray-900 max-[429px]:sr-only">DrawSync</h1>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                            <div className={`w-2 h-2 rounded-full animate-pulse ${isConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
-                            <span className="text-gray-600 text-xs font-medium">
-                                Room: {roomId}
-                            </span>
-                        </div>
-                    </div>
-                    
-                    <div className="flex items-center space-x-2">
-                        <div className="flex items-center space-x-1 text-gray-600 text-xs">
-                            <Users size={14} />
-                            <span title="People on this board">{participantCount}</span>
-                        </div>
-                        <ShareButton roomId={roomId} />
-                        {AI_ENABLED && <button
-                            onClick={() => setShowAIPanel(!showAIPanel)}
-                            className={`p-1.5 rounded transition-all duration-200 ${
-                                showAIPanel 
-                                    ? 'bg-gray-900 text-white' 
-                                    : 'text-gray-600 hover:text-gray-900 hover:bg-gray-100'
-                            }`}
-                            title="AI Tools"
-                        >
-                            <Brain size={16} />
-                        </button>}
-                        <button
-                            onClick={() => setShowQuickTips(!showQuickTips)}
-                            className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-all duration-200"
-                            title="Quick Tips"
-                        >
-                            <Sparkles size={16} />
-                        </button>
-                        <SignOutButton iconOnly className="p-1.5 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded transition-all duration-200" />
-                    </div>
-                </div>
-            </div>
-
-            {/* Main Canvas Area */}
+        <div className="h-dvh overflow-hidden bg-paper pb-[env(safe-area-inset-bottom)]">
             {/* overflow-clip, because overflow-hidden can still be scrolled, by moving the focus */}
-            <div className="flex-1 relative overflow-clip">
-                {/* Canvas */}
+            <div
+                className="relative h-full overflow-clip"
+                onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) e.preventDefault(); }}
+                onDrop={(e) => {
+                    if (!e.dataTransfer.files.length) return;
+                    e.preventDefault();
+                    chooseFile(e.dataTransfer.files[0]);
+                }}
+            >
                 <canvas
                     ref={canvasRef}
-                    className="absolute inset-0 w-full h-full touch-none"
-                    style={{
-                        cursor: selectedTool === 'pencil' ? 'crosshair' : 'default',
-                        touchAction: 'none',
-                        userSelect: 'none',
-                        WebkitUserSelect: 'none',
-                        WebkitTouchCallout: 'none'
-                    }}
+                    data-board
+                    onPointerDown={() => setStyleOpen(false)}
+                    className="absolute inset-0 h-full w-full touch-none select-none"
                 />
 
                 {/* Takes the typing for the Text tool. The board itself shows the text. */}
@@ -669,450 +268,175 @@ export function Canvas({
                     autoComplete="off"
                     enterKeyHint="done"
                     value={textInput}
-                    onChange={(e) => setTextInput(e.target.value)}
+                    onChange={(e) => {
+                        setTextInput(e.target.value);
+                        game?.typeText(e.target.value);
+                    }}
                     onKeyDown={(e) => {
                         // Enter can also mean choosing a word from the keyboard's suggestions
-                        if ((e.key === 'Enter' && !e.nativeEvent.isComposing) || e.key === 'Escape') game?.finishTyping();
+                        if ((e.key === "Enter" && !e.nativeEvent.isComposing) || e.key === "Escape") game?.finishTyping();
                         // The board shows the cursor at the end of the text, so it stays there
-                        if (['ArrowLeft', 'ArrowUp', 'Home'].includes(e.key)) e.preventDefault();
+                        if (["ArrowLeft", "ArrowUp", "Home"].includes(e.key)) e.preventDefault();
                     }}
                     onFocus={() => { if (textTapRef.current) game?.startText(textTapRef.current); }}
                     onClick={(e) => e.currentTarget.setSelectionRange(textInput.length, textInput.length)}
                     onBlur={() => game?.finishTyping()}
-                    className="absolute min-w-48 [field-sizing:content] h-10 p-0 border-0 text-base opacity-0 pointer-events-none touch-none"
+                    className="pointer-events-none absolute h-10 min-w-48 touch-none border-0 p-0 text-base opacity-0 [field-sizing:content]"
+                />
+                <input
+                    ref={fileInputRef}
+                    type="file"
+                    aria-label="File to open"
+                    tabIndex={-1}
+                    accept=".drawsync,.excalidraw,.json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                        chooseFile(e.target.files?.[0]);
+                        // So that the same file can be chosen again
+                        e.target.value = "";
+                    }}
                 />
 
                 {/* Above the drawing, below the toolbars */}
                 <LiveCursors roomId={roomId} socket={socket} game={game} canvasRef={canvasRef} />
 
-                {/* Mobile Toolbar - Bottom */}
-                <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 w-max bg-white/95 backdrop-blur-md rounded-2xl p-2 sm:p-3 border border-gray-200/60 shadow-lg">
-                    <div className="flex items-center space-x-1 sm:space-x-2">
-                        <IconButton
-                            icon={<Hand size={16} />}
-                            activated={selectedTool === "hand"}
-                            onClick={() => setSelectedTool("hand")}
-                            label="Hand"
-                        />
-                        <IconButton
-                            icon={<Pencil size={16} />}
-                            activated={selectedTool === "pencil"}
-                            onClick={() => setSelectedTool("pencil")}
-                            label="Pencil"
-                        />
-                        <IconButton
-                            icon={<RectangleHorizontalIcon size={16} />}
-                            activated={selectedTool === "rect"}
-                            onClick={() => setSelectedTool("rect")}
-                            label="Rectangle"
-                        />
-                        <IconButton
-                            icon={<Circle size={16} />}
-                            activated={selectedTool === "circle"}
-                            onClick={() => setSelectedTool("circle")}
-                            label="Circle"
-                        />
-                        <IconButton
-                            icon={<PenLine size={16} />}
-                            activated={selectedTool === "line"}
-                            onClick={() => setSelectedTool("line")}
-                            label="Line"
-                        />
-                        <IconButton
-                            icon={<Type size={16} />}
-                            activated={selectedTool === "text"}
-                            onClick={() => setSelectedTool("text")}
-                            label="Text"
-                        />
-                        <IconButton
-                            icon={<Eraser size={16} />}
-                            activated={selectedTool === "erase"}
-                            onClick={() => setSelectedTool("erase")}
-                            label="Eraser"
-                        />
-                        <IconButton
-                            icon={<Pipette size={16} />}
-                            activated={selectedTool === "colorpicker"}
-                            onClick={() => setSelectedTool("colorpicker")}
-                            label="Color Picker"
-                        />
-                    </div>
-                </div>
-
-                {showTextOptions && <TextOptionsBar options={textLook.options} onChange={changeText} />}
-
-                {/* Mobile Color Panel - Top Right */}
-                <div className="absolute top-4 right-4 flex flex-col items-end space-y-2 pointer-events-none">
-                    <div className="pointer-events-auto bg-white/95 backdrop-blur-md rounded-2xl p-3 border border-gray-200/60 shadow-lg">
-                        <div className="flex items-center space-x-2 mb-2">
-                            <button
-                                onClick={() => setShowColorPopup(!showColorPopup)}
-                                className="p-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
-                                title="Colors"
-                            >
-                                <Palette size={16} />
-                            </button>
-                            <div className="flex items-center space-x-1">
-                                <div className="w-4 h-4 rounded border border-gray-300" style={{ backgroundColor: strokeColor }}></div>
-                                <div className="w-4 h-4 rounded border border-gray-300" style={{ backgroundColor: fillColor }}></div>
-                            </div>
-                        </div>
-                    
-                        {/* Quick Color Palette */}
-                        <div className="grid grid-cols-4 gap-1">
-                            {['#1976D2', '#1565C0', '#0D47A1', '#1E88E5', '#2196F3', '#42A5F5', '#64B5F6', '#90CAF9'].map((color, index) => (
-                                <button
-                                    key={`quick-${color}-${index}`}
-                                    onClick={() => setStrokeColor(color)}
-                                    className={`w-6 h-6 rounded border transition-all duration-200 hover:scale-110 ${
-                                        strokeColor === color ? 'border-gray-900 ring-2 ring-gray-900 ring-offset-1' : 'border-gray-300 hover:border-gray-400'
-                                    }`}
-                                    style={{ backgroundColor: color }}
-                                    title={color}
+                <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-start justify-between">
+                    <div className="flex flex-col items-start gap-2">
+                        <div className={`pointer-events-auto flex items-center gap-1 p-1.5 ${floating}`}>
+                            {board && (
+                                <MainMenu
+                                    page={board.page}
+                                    onPage={(change) => game?.setPage(change)}
+                                    theme={theme}
+                                    onTheme={chooseTheme}
+                                    onOpen={() => fileInputRef.current?.click()}
+                                    onSave={saveFile}
+                                    onExport={exportImage}
+                                    onClear={() => (game?.isEmpty ? notify("The board is empty") : setDialog("clear"))}
+                                    onHelp={() => setDialog("help")}
                                 />
-                            ))}
-                        </div>
-                    </div>
-
-                    {/* Below the colors, so it covers no buttons */}
-                    <DrawingIndicator roomId={roomId} socket={socket} />
-                </div>
-
-                {/* Mobile Action Buttons - Top Left */}
-                <div className="absolute top-4 left-4 bg-white/95 backdrop-blur-md rounded-2xl p-2 border border-gray-200/60 shadow-lg">
-                    <div className="flex flex-col space-y-2">
-                        <button
-                            onClick={() => game?.undo()}
-                            disabled={!history.canUndo}
-                            className="p-2 text-gray-600 enabled:hover:text-gray-900 enabled:hover:bg-gray-100 disabled:opacity-30 rounded-lg transition-all duration-200"
-                            title="Undo"
-                        >
-                            <Undo2 size={16} />
-                        </button>
-                        <button
-                            onClick={() => game?.redo()}
-                            disabled={!history.canRedo}
-                            className="p-2 text-gray-600 enabled:hover:text-gray-900 enabled:hover:bg-gray-100 disabled:opacity-30 rounded-lg transition-all duration-200"
-                            title="Redo"
-                        >
-                            <Redo2 size={16} />
-                        </button>
-                        <DownloadButton roomId={roomId} game={game} />
-                    </div>
-                </div>
-
-                {/* Status Indicators - Bottom Left, above the toolbar where there is no room beside it */}
-                <div className={`absolute ${showTextOptions ? 'bottom-48' : 'bottom-24'} md:bottom-4 left-4 pointer-events-none`}>
-                    <div className="flex flex-col space-y-2">
-                        <div className={`px-2 py-1 rounded text-xs font-medium ${
-                            isConnected 
-                                ? 'bg-green-50 text-green-700 border border-green-200' 
-                                : 'bg-red-50 text-red-700 border border-red-200'
-                        }`}>
-                            {isConnected ? 'Connected' : 'Disconnected'}
-                        </div>
-                        
-                        {/* Panning Hint */}
-                        <div className={`px-2 py-1 rounded text-xs font-medium border ${
-                            isPanning 
-                                ? 'bg-green-50 text-green-700 border-green-200' 
-                                : 'bg-blue-50 text-blue-700 border-blue-200'
-                        }`}>
-                            {isPanning ? '🔄 Panning active' : '💡 Pinch or scroll to zoom'}
-                        </div>
-                        
-                        {liveAIShape && (
-                            <div className={`px-2 py-1 rounded text-xs font-medium flex items-center space-x-2 ${
-                                isConvertingShape 
-                                    ? 'bg-blue-50 text-blue-700 border border-blue-200' 
-                                    : 'bg-green-50 text-green-700 border border-green-200'
-                            }`}>
-                                <div className={`w-1.5 h-1.5 rounded-full ${
-                                    isConvertingShape ? 'bg-blue-600 animate-pulse' : 'bg-green-600'
-                                }`}></div>
-                                <span>
-                                    {isConvertingShape ? 'Converting...' : 'Live AI'}
-                                </span>
-                            </div>
-                        )}
-                    </div>
-                </div>
-
-                {/* Color Popup - Mobile Optimized */}
-                {showColorPopup && (
-                    <div 
-                        className="absolute bg-white/95 backdrop-blur-md rounded-2xl p-4 border border-gray-200/60 shadow-lg"
-                        style={{
-                            top: '50%',
-                            left: '50%',
-                            transform: 'translate(-50%, -50%)',
-                            maxWidth: '90vw',
-                            maxHeight: '80vh',
-                            overflow: 'auto'
-                        }}
-                    >
-                        <div className="flex items-center justify-between mb-4">
-                            <h3 className="text-gray-900 font-medium">Colors</h3>
-                            <button
-                                onClick={() => setShowColorPopup(false)}
-                                className="text-gray-400 hover:text-gray-600 transition-colors"
-                            >
-                                <X size={16} />
-                            </button>
-                        </div>
-
-                        {/* Color Type Selector */}
-                        <div className="mb-4">
-                            <label className="text-gray-600 text-xs mb-2 block">Color Type</label>
-                            <div className="grid grid-cols-3 gap-2">
-                                {[
-                                    { key: 'stroke', label: 'Stroke' },
-                                    { key: 'fill', label: 'Fill' },
-                                    { key: 'text', label: 'Text' }
-                                ].map((type) => (
-                                    <button
-                                        key={type.key}
-                                        onClick={() => setSelectedColorType(type.key as 'stroke' | 'fill' | 'text')}
-                                        className={`px-3 py-2 rounded text-sm font-medium transition-colors ${
-                                            selectedColorType === type.key
-                                                ? 'bg-gray-900 text-white'
-                                                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                                        }`}
-                                    >
-                                        {type.label}
-                                    </button>
-                                ))}
-                            </div>
-                        </div>
-
-                        {/* Color Picker */}
-                        <div className="mb-4">
-                            <label className="text-gray-600 text-xs mb-2 block capitalize">
-                                {selectedColorType} Color
-                            </label>
-                            <div className="flex items-center space-x-2">
-                                <input
-                                    type="color"
-                                    value={getCurrentColor()}
-                                    onChange={(e) => setCurrentColor(e.target.value)}
-                                    className="w-10 h-10 rounded border border-gray-300 cursor-pointer"
-                                />
-                                <input
-                                    type="text"
-                                    value={getCurrentColor()}
-                                    onChange={(e) => setCurrentColor(e.target.value)}
-                                    className="flex-1 px-3 py-2 bg-gray-50 border border-gray-200 rounded text-gray-800 text-sm"
-                                    placeholder="#000000"
-                                />
-                            </div>
-                        </div>
-
-                        {/* Color Palette */}
-                        <div className="mb-4">
-                            <label className="text-gray-600 text-xs mb-2 block">Quick Colors</label>
-                            <div className="grid grid-cols-6 gap-2">
-                                {getCurrentColorPalette().slice(0, 24).map((color, index) => (
-                                    <button
-                                        key={`${selectedColorType}-${color}-${index}`}
-                                        onClick={() => setCurrentColor(color)}
-                                        className={`w-8 h-8 rounded border transition-all duration-200 hover:scale-110 ${
-                                            getCurrentColor() === color ? 'border-gray-900 ring-2 ring-gray-900 ring-offset-1' : 'border-gray-300 hover:border-gray-400'
-                                        }`}
-                                        style={{ backgroundColor: color }}
-                                        title={color}
-                                    />
-                                ))}
-                            </div>
-                        </div>
-
-                        {/* Stroke Width */}
-                        <div className="mb-4">
-                            <label className="text-gray-600 text-xs mb-2 block">Stroke Width: {strokeWidth}px</label>
-                            <input
-                                type="range"
-                                min="1"
-                                max="20"
-                                value={strokeWidth}
-                                onChange={(e) => setStrokeWidth(Number(e.target.value))}
-                                className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer"
-                            />
-                        </div>
-
-                        {/* Close Button */}
-                        <button
-                            onClick={() => setShowColorPopup(false)}
-                            className="w-full px-4 py-2 bg-gray-900 text-white rounded-lg hover:bg-gray-800 transition-colors"
-                        >
-                            Done
-                        </button>
-                    </div>
-                )}
-
-                {/* AI Panel - Mobile Optimized */}
-                {showAIPanel && (
-                    <div 
-                        className="absolute bg-white/95 backdrop-blur-md rounded-2xl p-4 border border-gray-200/60 shadow-lg"
-                        style={{
-                            top: '50%',
-                            left: '50%',
-                            transform: 'translate(-50%, -50%)',
-                            maxWidth: '95vw',
-                            maxHeight: '90vh',
-                            overflow: 'auto'
-                        }}
-                    >
-                        <div className="flex items-center justify-between mb-4">
-                            <div className="flex items-center space-x-2">
-                                <Brain className="w-5 h-5 text-gray-900" />
-                                <h3 className="text-gray-900 font-medium">AI Tools</h3>
-                            </div>
-                            <button
-                                onClick={() => setShowAIPanel(false)}
-                                className="text-gray-400 hover:text-gray-600 transition-colors"
-                            >
-                                <X size={16} />
-                            </button>
-                        </div>
-
-                        {/* AI Loading State */}
-                        {aiLoading && (
-                            <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
-                                <div className="flex items-center">
-                                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-blue-400 mr-2"></div>
-                                    <span className="text-blue-700 text-sm">{aiOperation}</span>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* AI Error Display */}
-                        {aiError && (
-                            <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-                                <p className="text-red-700 text-sm">{aiError}</p>
-                            </div>
-                        )}
-
-                        {/* File Upload */}
-                        <div className="mb-4">
-                            <label className="text-gray-600 text-xs mb-2 block">Upload Image</label>
-                            <input
-                                type="file"
-                                accept="image/*"
-                                onChange={handleFileSelect}
-                                className="block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-700"
-                            />
-                            {selectedFile && (
-                                <p className="text-gray-500 text-xs mt-1">Selected: {selectedFile.name}</p>
                             )}
+                            <div className="hidden items-center gap-2 pr-3 sm:flex">
+                                <LogoMark size={24} />
+                                <h1 className="font-display text-base font-bold">DrawSync</h1>
+                            </div>
                         </div>
+                        <div className="flex items-center gap-2 rounded-lg bg-surface/80 px-2 py-1 text-xs text-muted">
+                            <span className={`h-2 w-2 rounded-full ${isConnected ? "bg-green-500" : "bg-red-500"}`} />
+                            <span>{isConnected ? "Connected" : "Disconnected"}</span>
+                            <span>Room: {roomId}</span>
+                        </div>
+                    </div>
+                    <div className="flex flex-col items-end gap-2">
+                        <div className={`pointer-events-auto flex items-center gap-1 p-1.5 ${floating}`}>
+                            <div className="flex items-center gap-1.5 px-2.5 text-sm text-muted">
+                                <Users size={16} />
+                                <span title="People on this board">{participantCount}</span>
+                            </div>
+                            <ShareButton roomId={roomId} />
+                        </div>
+                        <DrawingIndicator roomId={roomId} socket={socket} />
+                    </div>
+                </div>
 
-                        {selectedFile && (
-                            <button
-                                onClick={runCompleteAIAnalysis}
-                                className="w-full mb-4 bg-blue-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-blue-700 transition-colors flex items-center justify-center"
-                            >
-                                <Sparkles className="w-4 h-4 mr-2" />
-                                Run AI Analysis
-                            </button>
-                        )}
+                {board && hasStyle && (
+                    <div className={`absolute bottom-[11.75rem] left-1/2 z-10 -translate-x-1/2 sm:bottom-[8.75rem] lg:bottom-auto lg:left-auto lg:right-3 lg:top-20 lg:block lg:translate-x-0 ${styleOpen ? "" : "hidden"}`}>
+                        <StylePanel board={board} onChange={(change) => game?.setStyle(change)} onKeepTool={(keep) => game?.setKeepTool(keep)} />
+                    </div>
+                )}
 
-                        {/* Live AI Toggle */}
+                <div
+                    className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex flex-col items-center gap-2"
+                    style={aboveKeyboard ? { bottom: keyboard + 8 } : undefined}
+                >
+                    {showTextOptions && <TextOptionsBar options={board.text} onChange={(change) => game?.setTextOptions(change)} />}
+                    {board && !aboveKeyboard && (
+                        <>
+                            <div className="flex items-center gap-2">
+                                <div className={`pointer-events-auto flex p-1 lg:absolute lg:bottom-0 lg:left-3 ${floating}`}>
+                                    <IconButton icon={<Undo2 size={17} />} label="Undo" disabled={!board.canUndo} onClick={() => game?.undo()} />
+                                    <IconButton icon={<Redo2 size={17} />} label="Redo" disabled={!board.canRedo} onClick={() => game?.redo()} />
+                                </div>
+                                {selected && !typing && (
+                                    <div role="group" aria-label="Selected shape" className={`pointer-events-auto flex p-1 ${floating}`}>
+                                        <IconButton icon={<Copy size={17} />} label="Duplicate" onClick={() => game?.duplicateSelected()} />
+                                        <IconButton icon={<BringToFront size={17} />} label="Bring to front" onClick={() => game?.reorderSelected("front")} />
+                                        <IconButton icon={<SendToBack size={17} />} label="Send to back" onClick={() => game?.reorderSelected("back")} />
+                                        <IconButton icon={<Trash2 size={17} />} label="Delete" onClick={() => game?.deleteSelected()} />
+                                    </div>
+                                )}
+                                <div className={`pointer-events-auto items-center p-1 lg:absolute lg:bottom-0 lg:right-3 lg:flex ${selected ? "hidden" : "flex"} ${floating}`}>
+                                    <IconButton icon={<Minus size={17} />} label="Zoom out" onClick={() => game?.zoomBy(1 / 1.2)} />
+                                    <button onClick={() => game?.resetZoom()} title="Back to 100%" className="h-10 w-12 rounded-xl text-xs tabular-nums text-ink hover:bg-hover">
+                                        {Math.round(board.zoom * 100)}%
+                                    </button>
+                                    <IconButton icon={<Plus size={17} />} label="Zoom in" onClick={() => game?.zoomBy(1.2)} />
+                                    <IconButton icon={<Maximize size={16} />} label="Show everything" onClick={() => game?.zoomToFit()} />
+                                </div>
+                            </div>
+                            <div role="group" aria-label="Tools" className={`pointer-events-auto grid grid-cols-6 gap-1 p-1.5 sm:flex ${floating}`}>
+                                {TOOLS.map(({ tool: name, label, key, icon: Icon }) => (
+                                    <IconButton key={name} icon={<Icon size={18} />} label={label} shortcut={key} activated={tool === name} onClick={() => game?.setTool(name)} />
+                                ))}
+                                <div className="lg:hidden">
+                                    <IconButton icon={<Palette size={18} />} label="Colors and lines" disabled={!hasStyle} onClick={() => setStyleOpen(!styleOpen)} />
+                                </div>
+                            </div>
+                        </>
+                    )}
+                </div>
+
+                <div role="status" className="pointer-events-none absolute inset-x-0 top-24 z-30 flex justify-center px-4">
+                    {message && <p className="rounded-xl bg-ink px-4 py-2.5 text-sm font-medium text-paper shadow-float">{message.text}</p>}
+                </div>
+            </div>
+
+            {dialog === "welcome" && (
+                <Dialog
+                    title="Welcome to DrawSync"
+                    onClose={() => {
+                        localStorage.setItem(WELCOMED, "1");
+                        setDialog(null);
+                    }}
+                >
+                    <ul className="space-y-3 text-sm leading-relaxed text-muted">
+                        <li><strong className="text-ink">Draw</strong> with the tools at the bottom. Everything is saved as you go.</li>
+                        <li><strong className="text-ink">Zoom</strong> by pinching or scrolling, and move around with the hand.</li>
+                        <li><strong className="text-ink">Share</strong> the link at the top right, and others draw along.</li>
+                        <li><strong className="text-ink">The menu</strong> at the top left opens and saves files, and has the dark theme.</li>
+                    </ul>
+                    {/* Closes the dialog, as the only button of its form */}
+                    <form method="dialog" className="mt-6"><button className={`${primaryButton} w-full`}>Get Started</button></form>
+                </Dialog>
+            )}
+            {dialog === "help" && <HelpDialog onClose={() => setDialog(null)} />}
+            {dialog === "export" && game && <ExportDialog game={game} roomId={roomId} dark={dark} onClose={() => setDialog(null)} notify={notify} />}
+            {dialog === "clear" && (
+                <Dialog title="Clear the board?" onClose={() => setDialog(null)}>
+                    <p className="text-sm text-muted">This removes everything for everyone on this board. You can bring it back with Undo until you leave.</p>
+                    <div className="mt-6 grid grid-cols-2 gap-2">
+                        <button className={plainButton} onClick={() => setDialog(null)}>Keep it</button>
                         <button
+                            className={`${primaryButton} !bg-[#c82337]`}
                             onClick={() => {
-                                if (liveAIShape) {
-                                    disableLiveAIShape();
-                                } else {
-                                    enableLiveAIShape();
-                                }
+                                game?.clearBoard();
+                                setDialog(null);
                             }}
-                            className={`w-full px-4 py-2 rounded-lg font-medium transition-colors flex items-center justify-center ${
-                                liveAIShape 
-                                    ? 'bg-green-600 text-white hover:bg-green-700' 
-                                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                            }`}
                         >
-                            <Sparkles className="w-4 h-4 mr-2" />
-                            {liveAIShape ? 'Live AI Active' : 'Enable Live AI'}
+                            Clear it
                         </button>
                     </div>
-                )}
-
-                {/* Quick Tips - Mobile Optimized */}
-                {showQuickTips && (
-                    <div className="absolute bottom-20 left-4 right-4 bg-white/95 backdrop-blur-md rounded-xl p-4 border border-gray-200/60 shadow-lg">
-                        <div className="flex items-center justify-between mb-2">
-                            <h4 className="text-gray-800 font-medium text-sm">Quick Tips</h4>
-                            <button
-                                onClick={() => setShowQuickTips(false)}
-                                className="text-gray-500 hover:text-gray-700 transition-colors"
-                                aria-label="Close quick tips"
-                            >
-                                <X size={14} />
-                            </button>
-                        </div>
-                        <div className="text-gray-600 text-xs space-y-1 max-h-32 overflow-y-auto">
-                            <p>• <strong>Touch and drag</strong> to draw shapes</p>
-                            <p>• <strong>Pinch to zoom</strong>, or scroll with a mouse</p>
-                            <p>• <strong>Tap the hand</strong> to move the board without drawing</p>
-                            <p>• <strong>Tap the dropper</strong>, then a shape, to use its colors</p>
-                            <p>• <strong>Tap text tool</strong>, then tap canvas to type</p>
-                            <p>• <strong>Tap color palette</strong> for styling options</p>
-                            {AI_ENABLED && <p>• <strong>Tap AI button</strong> for smart features</p>}
-                        </div>
+                </Dialog>
+            )}
+            {file && (
+                <Dialog title="Open file" onClose={() => setFile(null)}>
+                    <p className="break-words text-sm text-muted">There is a drawing on this board already. Where should {file.name} go?</p>
+                    <div className="mt-6 grid gap-2">
+                        <button className={primaryButton} onClick={() => openShapes(file.text, false)}>Add it to this board</button>
+                        <button className={plainButton} onClick={() => openShapes(file.text, true)}>Replace what is there</button>
                     </div>
-                )}
-
-                {/* Welcome Modal - Mobile Optimized */}
-                {showWelcome && (
-                    <div className="absolute inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-                        <div className="bg-white rounded-2xl p-6 max-w-sm w-full">
-                            <div className="text-center mb-6">
-                                <div className="w-16 h-16 bg-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                                    <PenLine className="w-8 h-8 text-white" />
-                                </div>
-                                <h2 className="text-xl font-bold text-gray-900 mb-2">Welcome to DrawSync!</h2>
-                                <p className="text-gray-600 text-sm">Start drawing and collaborating in real-time</p>
-                            </div>
-                            
-                            <div className="space-y-3 mb-6">
-                                <div className="flex items-center space-x-3">
-                                    <div className="w-8 h-8 bg-blue-100 rounded-lg flex items-center justify-center">
-                                        <Pencil className="w-4 h-4 text-blue-600" />
-                                    </div>
-                                    <div>
-                                        <h3 className="text-sm font-medium text-gray-900">Drawing Tools</h3>
-                                        <p className="text-xs text-gray-500">Pencil, shapes, text, and more</p>
-                                    </div>
-                                </div>
-                                <div className="flex items-center space-x-3">
-                                    <div className="w-8 h-8 bg-green-100 rounded-lg flex items-center justify-center">
-                                        <Users className="w-4 h-4 text-green-600" />
-                                    </div>
-                                    <div>
-                                        <h3 className="text-sm font-medium text-gray-900">Real-time Collaboration</h3>
-                                        <p className="text-xs text-gray-500">Draw together with friends</p>
-                                    </div>
-                                </div>
-                                {AI_ENABLED && <div className="flex items-center space-x-3">
-                                    <div className="w-8 h-8 bg-purple-100 rounded-lg flex items-center justify-center">
-                                        <Brain className="w-4 h-4 text-purple-600" />
-                                    </div>
-                                    <div>
-                                        <h3 className="text-sm font-medium text-gray-900">AI Features</h3>
-                                        <p className="text-xs text-gray-500">Smart shape recognition and more</p>
-                                    </div>
-                                </div>}
-                            </div>
-                            
-                            <button
-                                onClick={() => setShowWelcome(false)}
-                                className="w-full bg-blue-600 text-white py-3 rounded-xl font-medium hover:bg-blue-700 transition-colors"
-                            >
-                                Get Started
-                            </button>
-                        </div>
-                    </div>
-                )}
-            </div>
+                </Dialog>
+            )}
         </div>
     );
 }

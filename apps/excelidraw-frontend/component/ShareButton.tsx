@@ -45,7 +45,7 @@ export function ShareButton({ roomId }: { roomId: string }) {
         <div ref={wrapperRef} className="relative">
             <button
                 onClick={share}
-                className="flex items-center space-x-1 px-2 py-1.5 rounded bg-gray-900 text-white text-xs font-medium whitespace-nowrap hover:bg-gray-700 transition-all duration-200"
+                className="flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-3.5 text-sm font-semibold text-white transition hover:brightness-110"
                 title="Copy a link to this board"
             >
                 {copied ? <Check size={14} /> : <Share2 size={14} />}
@@ -55,12 +55,12 @@ export function ShareButton({ roomId }: { roomId: string }) {
             <span role="status" className="sr-only">{copied ? "Board link copied" : ""}</span>
 
             {manualLink && (
-                <div className="absolute right-0 top-full mt-2 z-50 w-72 bg-white rounded-xl p-3 border border-gray-200 shadow-lg">
+                <div className="absolute right-0 top-full z-50 mt-3 w-72 rounded-2xl border border-line bg-surface p-3 shadow-float">
                     <div className="flex items-center justify-between mb-2">
-                        <p className="text-xs text-gray-700">Copy this link to share the board:</p>
+                        <p className="text-xs text-ink">Copy this link to share the board:</p>
                         <button
                             onClick={() => setManualLink(null)}
-                            className="p-1 text-gray-500 hover:text-gray-900"
+                            className="p-1 text-muted hover:text-ink"
                             aria-label="Close board link"
                         >
                             <X size={14} />
@@ -72,7 +72,7 @@ export function ShareButton({ roomId }: { roomId: string }) {
                         value={manualLink}
                         aria-label="Board link"
                         onFocus={(e) => e.currentTarget.select()}
-                        className="w-full px-2 py-1.5 border border-gray-300 rounded text-xs text-gray-900 bg-gray-50"
+                        className="w-full select-text rounded-lg border border-line bg-paper px-2 py-1.5 text-xs text-ink"
                     />
                 </div>
             )}

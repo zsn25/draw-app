@@ -53,8 +53,8 @@ export function DrawingIndicator({ roomId, socket }: { roomId: string; socket: W
     if (names.length === 0) return null;
 
     return (
-        <div className="flex items-center space-x-1.5 max-w-48 px-2 py-1 rounded-lg bg-white/95 border border-gray-200/60 shadow text-xs text-gray-700">
-            <Pencil size={12} className="shrink-0 text-blue-600" />
+        <div className="flex items-center space-x-1.5 max-w-48 rounded-xl border border-line bg-surface/95 px-2.5 py-1.5 text-xs text-ink shadow-float">
+            <Pencil size={12} className="shrink-0 text-accent-ink" />
             {/* A long name is cut short, not the words after it */}
             <span className="flex min-w-0 whitespace-pre">
                 <span className="truncate">{names.length === 1 ? names[0] : `${names.length} people`}</span>
