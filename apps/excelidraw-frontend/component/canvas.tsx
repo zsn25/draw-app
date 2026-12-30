@@ -215,7 +215,7 @@ export function Canvas({ roomId, socket }: { roomId: string; socket: WebSocket }
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
-            if (document.querySelector('[role="dialog"]')) return;
+            if (document.querySelector("dialog[open]")) return;
             const command = (e.ctrlKey || e.metaKey) && !e.altKey;
             const key = e.key.toLowerCase();
             const action = command && !e.shiftKey && key === "o" ? () => fileInputRef.current?.click()

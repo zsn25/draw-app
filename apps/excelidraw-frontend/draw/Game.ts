@@ -356,7 +356,8 @@ export class Game {
         break;
       }
     }
-    this.announce();
+    // Right away, and not with the next frame
+    this.clearCanvas();
   }
 
   // ---- Tools and styles
@@ -441,6 +442,7 @@ export class Game {
 
   public deleteSelected() {
     if (this.selectedShape) this.removeShape(this.selectedShape.id);
+    this.clearCanvas();
   }
 
   public duplicateSelected() {
@@ -1145,8 +1147,8 @@ export class Game {
     const target = e.target as HTMLElement | null;
     const inField = !!target?.closest?.("input, textarea, select, [contenteditable]");
     const inBoardText = !!target?.closest?.("[data-board-text]");
-    // A dialog has the keyboard to itself
-    if (document.querySelector('[role="dialog"]')) return;
+    // An open dialog has the keyboard to itself
+    if (document.querySelector("dialog[open]")) return;
     const key = e.key.toLowerCase();
     const command = e.ctrlKey || e.metaKey;
     if (command && (key === "z" || key === "y") && (!inField || inBoardText)) {
